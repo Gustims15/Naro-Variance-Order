@@ -1,0 +1,17 @@
+@import './base/variables.css';
+@import './base/reset.css';
+
+@import './layouts/main.css';
+@import './layouts/sidebar.css';
+@import './layouts/navbar.css';
+
+@import './pages/dashboard.css';
+@import './pages/import.css';
+@import './pages/login.css';
+@import './pages/users.css';
+@import './pages/customers.css';
+
+@import './components/button.css';
+@import './components/card.css';
+@import './components/table.css';
+@import './components/form.css';

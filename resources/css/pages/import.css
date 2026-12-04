@@ -1,0 +1,47 @@
+.import-page .card-heading {
+    text-align: center;
+}
+
+.import-page .form-actions .btn {
+    min-width: 110px;
+}
+
+.import-page input[type=file] {
+    padding: 5px;
+}
+
+.import-page .form-grid {
+    align-items: start;
+}
+
+.import-file-information {
+    margin-top: 16px;
+}
+
+.import-page .import-file-information .card-heading {
+    text-align: left;
+}
+
+.import-file-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+    gap: 10px;
+    margin: 0;
+}
+
+.import-file-summary dd {
+    margin: 4px 0 0;
+    font-weight: 600;
+}
+
+.import-file-information p {
+    margin-top: 8px;
+}
+
+.import-file-information p:empty {
+    display: none;
+}
+
+.import-file-information [role="alert"] {
+    color: var(--danger);
+}

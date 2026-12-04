@@ -1,0 +1,94 @@
+.dashboard-page {
+    display: grid;
+    gap: 16px;
+    container-type: inline-size;
+}
+
+.dashboard-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.dashboard-kpi-card {
+    padding: 14px;
+}
+
+.kpi-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.kpi-value {
+    font-size: 24px;
+    font-weight: 600;
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.kpi-value.is-positive {
+    color: var(--success);
+}
+
+.kpi-value.is-negative {
+    color: var(--danger);
+}
+
+.dashboard-monitoring {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.dashboard-chart-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.chart-full-width {
+    grid-column: 1 / -1;
+}
+
+.dashboard-chart-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dashboard-chart-tag {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.dashboard-chart-body {
+    display: grid;
+    place-items: center;
+    min-height: 220px;
+    padding: 16px;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.chart-full-width .dashboard-chart-body {
+    min-height: 250px;
+}
+
+@container (max-width: 900px) {
+    .dashboard-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@container (max-width: 550px) {
+    .dashboard-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dashboard-chart-grid {
+        grid-template-columns: 1fr;
+    }
+}

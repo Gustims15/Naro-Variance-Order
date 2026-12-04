@@ -1,0 +1,81 @@
+.navbar {
+    height: var(--navbar-height);
+    flex-shrink: 0;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--layout-border);
+}
+
+.navbar-left,
+.navbar-right,
+.navbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.navbar-title {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.sidebar-toggle {
+    border: 1px solid var(--border);
+    background: #fff;
+    border-radius: 4px;
+    padding: 5px 9px;
+}
+
+.user-profile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-left: 1px solid var(--border);
+    padding-left: 12px;
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.user-profile-icon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.user-profile-icon svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.user-profile strong {
+    display: block;
+    font-weight: 600;
+}
+
+.user-profile-role {
+    color: var(--text-secondary);
+}
+
+@media (max-width: 768px) {
+    .navbar {
+        height: auto;
+        min-height: var(--navbar-height);
+        padding: 10px 12px;
+        flex-wrap: wrap;
+    }
+}
