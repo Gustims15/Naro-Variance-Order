@@ -1,16 +1,10 @@
 .customers-title {
-    font-size: 24px;
-    font-weight: 600;
-    margin-bottom: 4px;
+    font: inherit;
 }
 
-.customers-title + p,
 .customers-pagination {
     color: var(--text-secondary);
     font-size: 13px;
-}
-
-.customers-pagination {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

@@ -8,20 +8,17 @@
 @endphp
 
 <div class="page-stack" id="customersPage">
-    <header class="users-toolbar">
-        <div>
-            <h1 class="customers-title">Customer</h1>
-            <p>Kelola data customer yang digunakan dalam sistem NORA-PPC.</p>
-        </div>
+    <section class="card" aria-labelledby="customersTitle">
+        <header class="card-heading users-toolbar">
+            <h1 class="customers-title" id="customersTitle">Daftar Customer</h1>
 
-        @if ($canManage)
-            <button type="button" class="btn btn-primary" data-open-modal="customerFormModal">
-                Tambah Customer
-            </button>
-        @endif
-    </header>
+            @if ($canManage)
+                <button type="button" class="btn btn-primary" data-open-modal="customerFormModal">
+                    Tambah Customer
+                </button>
+            @endif
+        </header>
 
-    <section class="card" aria-label="Daftar Customer">
         <div class="card-body">
             <div class="users-filters">
                 <input type="search" class="form-control" id="customerSearch"
