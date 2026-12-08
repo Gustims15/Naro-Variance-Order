@@ -97,9 +97,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-}
-
-.cv-selected-file {
     flex-wrap: wrap;
     justify-content: space-between;
     overflow-wrap: anywhere;

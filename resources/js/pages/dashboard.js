@@ -51,7 +51,6 @@ export function initDashboardPage() {
             value: active.customer
         },
         modelType: {
-            select: activeModelOptions,
             value: active.modelType
         },
         period: {

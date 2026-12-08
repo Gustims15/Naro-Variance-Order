@@ -14,10 +14,6 @@ export function initImportPage() {
     const information = form.querySelector('#importFileInformation');
     const status = form.querySelector('#importMessage');
     const errorMessage = form.querySelector('#importFileError');
-    const actualDate = form.querySelector('#actualDate');
-    const worksheetTotal = form.querySelector('#importWorksheetCount');
-    const modelTypeTotal = form.querySelector('#importModelTypeCount');
-    const uniqueProductTotal = form.querySelector('#importUniqueProductCount');
 
     const exportCustomerTemplate = page.querySelector(
         '#importExportCustomerOptions'
@@ -48,44 +44,6 @@ export function initImportPage() {
 
     }));
 
-    function renderExcelResult({
-
-        worksheetCount,
-        modelTypeCount,
-        uniqueProductCount,
-        actualDates = [],
-        message = '',
-        error = '',
-
-    } = {}) {
-
-        worksheetTotal.textContent =
-            worksheetCount ?? '—';
-
-        modelTypeTotal.textContent =
-            modelTypeCount ?? '—';
-
-        uniqueProductTotal.textContent =
-            uniqueProductCount ?? '—';
-
-        status.textContent = message;
-        errorMessage.textContent = error;
-
-        actualDate.options.length = 1;
-        actualDate.value = '';
-
-        actualDates.forEach(date => {
-
-            actualDate.add(
-                new Option(date, date)
-            );
-
-        });
-
-        actualDate.disabled =
-            actualDates.length === 0;
-    }
-
     function updateFileInformation() {
 
         const selected = file.files[0];
@@ -93,10 +51,11 @@ export function initImportPage() {
         information.hidden = !selected;
 
         file.setCustomValidity('');
+        status.textContent = '';
+        errorMessage.textContent = '';
 
         if (!selected) {
 
-            renderExcelResult();
 
             return;
         }
@@ -106,7 +65,7 @@ export function initImportPage() {
             const error =
                 'Pilih file Excel (.xls, .xlsx, .xlsm).';
 
-            renderExcelResult({ error });
+            errorMessage.textContent = error;
 
             file.setCustomValidity(error);
 
@@ -115,12 +74,7 @@ export function initImportPage() {
             return;
         }
 
-        renderExcelResult({
-
-            message:
-                'Pembacaan isi file Excel belum tersedia.'
-
-        });
+        status.textContent = 'Pembacaan isi file Excel belum tersedia.';
     }
 
     form.addEventListener('submit', event => {

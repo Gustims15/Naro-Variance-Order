@@ -73,16 +73,11 @@
                         <button type="button" class="btn btn-secondary" id="exportClearProducts" disabled>Hapus pilihan</button>
                     </div>
                     <p class="form-note" id="exportProductState" role="status">Daftar produk belum tersedia.</p>
-                    <ul class="export-codes" id="exportProductRows" aria-label="Hasil pencarian Product No" hidden></ul>
-                    <template id="exportProductRow">
-                        <li><label><input type="checkbox"> <span></span></label></li>
-                    </template>
                     <div class="export-actions" role="group" aria-label="Halaman hasil produk">
                         <button type="button" class="btn btn-secondary" id="exportProductsPrevious" disabled>Sebelumnya</button>
                         <button type="button" class="btn btn-secondary" id="exportProductsNext" disabled>Berikutnya</button>
                     </div>
                     <p id="exportSelectedProducts" role="status">0 produk terpilih</p>
-                    <ul class="export-codes" id="exportSelectedProductCodes" aria-label="Produk terpilih" hidden></ul>
                 </fieldset>
 
                 <fieldset class="export-panel" id="exportProductPaste" hidden disabled>

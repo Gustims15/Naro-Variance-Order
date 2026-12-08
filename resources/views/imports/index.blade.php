@@ -92,15 +92,15 @@
                         <dl class="import-file-summary">
                             <div>
                                 <dt class="form-note">Total Worksheet</dt>
-                                <dd id="importWorksheetCount">—</dd>
+                                <dd>—</dd>
                             </div>
                             <div>
                                 <dt class="form-note">Total Car Model</dt>
-                                <dd id="importModelTypeCount">—</dd>
+                                <dd>—</dd>
                             </div>
                             <div>
                                 <dt class="form-note">Total Product No.</dt>
-                                <dd id="importUniqueProductCount">—</dd>
+                                <dd>—</dd>
                             </div>
                         </dl>
                         <p class="form-note" id="importMessage" role="status"></p>

@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Enums\Permission;
 use App\Models\Customer;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
@@ -20,10 +19,7 @@ class DashboardController extends Controller
                 'CustomerName',
                 'IsActive',
             ])
-            ->where(function (Builder $query): void {
-                $query->where('IsActive', true)
-                    ->orWhereHas('snapshots.versions');
-            })
+            ->availableForReporting()
             ->orderBy('CustomerName')
             ->orderBy('Id')
             ->get();

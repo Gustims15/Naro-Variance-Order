@@ -28,13 +28,3 @@
 .btn-secondary:hover:not(:disabled) {
     background: #eee;
 }
-
-.btn-danger {
-    background: var(--danger);
-    color: #fff;
-}
-
-.btn-success {
-    background: var(--success);
-    color: #fff;
-}

@@ -87,12 +87,6 @@
     border-top: 1px solid var(--layout-border);
 }
 
-.sidebar-footer {
-    padding: 8px 16px;
-    font-size: 11px;
-    color: #475569;
-}
-
 .sidebar-brand-logo {
     width: 144px;
     height: auto;

@@ -36,11 +36,7 @@ class CarModelController extends Controller
             ? (int) $validated['customer_id']
             : null;
 
-        $availableCustomers = Customer::query()
-            ->where(function (Builder $query): void {
-                $query->where('IsActive', true)
-                    ->orWhereHas('snapshots.versions');
-            });
+        $availableCustomers = Customer::query()->availableForReporting();
 
         if ($customerId !== null) {
             $customerExists = (clone $availableCustomers)

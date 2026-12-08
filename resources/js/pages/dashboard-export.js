@@ -51,124 +51,6 @@ function initPastedProducts(get, onChange) {
     return { parse, codes: () => codes };
 }
 
-function initProductList(get, getContext, onChange) {
-    const panel = get('exportProductList');
-    const search = get('exportProductSearch');
-    const rows = get('exportProductRows');
-    const template = get('exportProductRow');
-    const state = get('exportProductState');
-    const selectVisible = get('exportSelectVisible');
-    const clear = get('exportClearProducts');
-    const previous = get('exportProductsPrevious');
-    const next = get('exportProductsNext');
-    const selected = new Map();
-    let page = 1;
-    let requestVersion = 0;
-    let products = [];
-
-    function renderSelection() {
-        const visibleSelected = products.filter(product => selected.has(product.id)).length;
-        selectVisible.disabled = products.length === 0;
-        selectVisible.checked = products.length > 0 && visibleSelected === products.length;
-        selectVisible.indeterminate = visibleSelected > 0 && !selectVisible.checked;
-        clear.disabled = selected.size === 0;
-
-        const labels = [];
-        for (const label of selected.values()) {
-            labels.push(label);
-            if (labels.length === 10) break;
-        }
-
-        const remaining = selected.size - labels.length;
-        get('exportSelectedProducts').textContent = remaining > 0
-            ? `${selected.size} produk terpilih · ${remaining} pilihan lainnya`
-            : `${selected.size} produk terpilih`;
-        renderCodes(get('exportSelectedProductCodes'), labels);
-    }
-
-    function requestPage() {
-        const version = ++requestVersion;
-        const query = search.value.trim();
-
-        function update({ items = [], loading = false, hasNext = false, available = true }) {
-            if (version !== requestVersion) return;
-
-            products = loading ? [] : items;
-            const fragment = document.createDocumentFragment();
-            products.forEach(product => {
-                const row = template.content.cloneNode(true);
-                const checkbox = row.querySelector('input');
-                checkbox.checked = selected.has(product.id);
-                row.querySelector('span').textContent = product.label;
-                checkbox.addEventListener('change', () => {
-                    if (checkbox.checked) {
-                        selected.set(product.id, product.label);
-                    } else {
-                        selected.delete(product.id);
-                    }
-                    renderSelection();
-                    onChange();
-                });
-                fragment.append(row);
-            });
-            rows.replaceChildren(fragment);
-            rows.hidden = products.length === 0;
-            rows.setAttribute('aria-busy', String(loading));
-            previous.disabled = loading || !available || page === 1;
-            next.disabled = loading || !available || !hasNext;
-            state.textContent = loading ? 'Memuat daftar produk…' : `Halaman ${page}`;
-
-            if (!available) {
-                state.textContent = query ? 'Hasil pencarian belum tersedia.' : 'Sumber data produk belum terhubung.';
-            } else if (!loading && products.length === 0) {
-                state.textContent = query ? 'Tidak ada hasil pencarian.' : 'Belum ada produk.';
-            }
-
-            renderSelection();
-        }
-
-        update({ available: false });
-
-        panel.dispatchEvent(new CustomEvent('exportproductpage', {
-            bubbles: true,
-            detail: { ...getContext(), query, page, update },
-        }));
-    }
-
-    function reset() {
-        page = 1;
-        selected.clear();
-        requestPage();
-    }
-
-    search.addEventListener('input', () => { page = 1; requestPage(); });
-    previous.addEventListener('click', () => { page--; requestPage(); });
-    next.addEventListener('click', () => { page++; requestPage(); });
-    clear.addEventListener('click', () => {
-        selected.clear();
-        rows.querySelectorAll('input').forEach(input => { input.checked = false; });
-        renderSelection();
-        onChange();
-        search.focus();
-    });
-    selectVisible.addEventListener('change', () => {
-        const checked = selectVisible.checked;
-        rows.querySelectorAll('input').forEach((input, index) => {
-            const product = products[index];
-            input.checked = checked;
-            if (checked) {
-                selected.set(product.id, product.label);
-            } else {
-                selected.delete(product.id);
-            }
-        });
-        renderSelection();
-        onChange();
-    });
-
-    return { reset, selected };
-}
-
 export function initDashboardExport(page, getExportContext) {
 
     const form = page.querySelector('#dashboardExportForm');
@@ -198,17 +80,16 @@ export function initDashboardExport(page, getExportContext) {
         renderSummary
     );
 
-    const list = initProductList(
-        get,
-        () => ({
-            customer: customer.value,
-            modelType: model.value,
-            period: period.disabled ? '' : period.value,
-            startDate: start.value,
-            endDate: end.value,
-        }),
-        renderSummary
-    );
+    const productSearch = get('exportProductSearch');
+    const productStatus = get('exportProductState');
+
+    function updateProductStatus() {
+        productStatus.textContent = productSearch.value.trim()
+            ? 'Hasil pencarian belum tersedia.'
+            : 'Sumber data produk belum terhubung.';
+    }
+
+    productSearch.addEventListener('input', updateProductStatus);
 
     const modelLoader = createCarModelLoader({
         select: model,
@@ -319,7 +200,7 @@ export function initDashboardExport(page, getExportContext) {
             'warning'
         ].includes(modelLoader.getState())) {
 
-            list.reset();
+            updateProductStatus();
         }
 
         renderSummary();
@@ -416,56 +297,5 @@ export function initDashboardExport(page, getExportContext) {
 
     });
 
-    form.addEventListener('formdata', ({ formData }) => {
 
-        const modelState = modelLoader.getState();
-
-        if ([
-            'ready',
-            'empty',
-            'warning'
-        ].includes(modelState)) {
-
-            formData.set(
-                model.name,
-                model.value || 'all'
-            );
-
-        } else {
-
-            formData.delete(model.name);
-        }
-
-        if (!period.disabled) {
-
-            formData.delete(start.name);
-            formData.delete(end.name);
-        }
-
-        if (activeMode() !== 'products') {
-            return;
-        }
-
-        if (usesPaste()) {
-
-            pasted.codes().forEach(code => {
-
-                formData.append(
-                    'product_codes[]',
-                    code
-                );
-
-            });
-
-        } else {
-
-            list.selected.forEach((label, id) => {
-
-                formData.append(
-                    'product_ids[]',
-                    id
-                );
-            });
-        }
-    });
 }
