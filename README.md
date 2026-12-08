@@ -7,6 +7,12 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
+## Akses Master CV
+
+Masuk melalui `/login` menggunakan akun yang telah diprovisi, lalu buka `/master-cv`. Staff mendapat tampilan baca saja. Kontrol pengelolaan ditampilkan untuk Admin dan Super Admin.
+
+Penyimpanan dan impor Master CV menunggu integrasi backend dan otorisasi operasi. Cara menyediakan akun pertama dijelaskan di [BACKEND.md](BACKEND.md#bf-05-provisioning-and-user-management).
+
 ## About Laravel
 
 Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:

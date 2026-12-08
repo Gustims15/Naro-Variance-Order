@@ -63,8 +63,8 @@ return [
 
     'providers' => [
         'users' => [
-            'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', User::class),
+            'driver' => 'audited-eloquent',
+            'model' => User::class,
         ],
 
         // 'users' => [
@@ -113,5 +113,11 @@ return [
     */
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
+
+    'login_limits' => [
+        'credential_attempts' => (int) env('AUTH_LOGIN_CREDENTIAL_ATTEMPTS', 5),
+        'ip_attempts' => (int) env('AUTH_LOGIN_IP_ATTEMPTS', 30),
+        'decay_seconds' => (int) env('AUTH_LOGIN_DECAY_SECONDS', 60),
+    ],
 
 ];

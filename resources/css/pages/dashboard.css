@@ -40,6 +40,44 @@
     color: var(--text-secondary);
 }
 
+.dashboard-field-status {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.dashboard-field-status[data-state="loading"] {
+    color: var(--text-secondary);
+}
+
+.dashboard-field-status[data-state="empty"] {
+    color: var(--text-secondary);
+}
+
+.dashboard-field-status[data-state="ready"] {
+    color: var(--success);
+}
+
+.dashboard-field-status[data-state="warning"] {
+    color: var(--warning, #b45309);
+}
+
+.dashboard-field-status[data-state="error"] {
+    color: var(--danger);
+}
+
+#dashboardModelType[aria-busy="true"] {
+    cursor: wait;
+}
+
+#applyDashboardFilter:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .dashboard-chart-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -75,6 +113,91 @@
 
 .chart-full-width .dashboard-chart-body {
     min-height: 250px;
+}
+
+.export-modal {
+    width: min(620px, calc(100% - 28px));
+    scroll-padding-block: 60px;
+}
+
+.export-modal .modal-header,
+.export-modal .modal-footer {
+    position: sticky;
+    z-index: 1;
+    background: var(--surface);
+}
+
+.export-modal .modal-header {
+    top: 0;
+}
+
+.export-modal .modal-footer {
+    bottom: 0;
+}
+
+.export-modal .export-grid {
+    gap: 8px;
+    align-items: start;
+}
+
+.export-group,
+.export-panel {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+
+.export-group legend,
+.export-summary h3 {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+
+.export-options,
+.export-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: 13px;
+}
+
+.export-panel,
+.export-summary {
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 13px;
+}
+
+.export-panel textarea {
+    resize: vertical;
+}
+
+.export-codes {
+    max-height: 132px;
+    overflow: auto;
+    padding-inline-start: 22px;
+    overflow-wrap: anywhere;
+}
+
+.export-summary dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+
+.export-summary dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.export-modal [hidden] {
+    display: none;
 }
 
 @container (max-width: 900px) {

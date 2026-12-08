@@ -1,16 +1,22 @@
 import { initSidebar } from './components/sidebar';
 import { initModals } from './components/modal';
+import { initProfileDropdown } from './components/profile';
 import { initDashboardPage } from './pages/dashboard';
 import { initImportPage } from './pages/import';
 import { initUsersPage } from './pages/users';
+import { initMasterCvPage } from './pages/master-cv';
+import { initCustomersPage } from './pages/customers';
 
 document.addEventListener('DOMContentLoaded', () => {
 
     initSidebar();
+    initProfileDropdown();
     initDashboardPage();
     initModals();
     initImportPage();
     initUsersPage();
+    initMasterCvPage();
+    initCustomersPage();
 
     const password = document.getElementById('password');
     const toggle = document.getElementById('passwordToggle');
@@ -31,17 +37,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('loginForm');
 
     if (form) {
-        form.addEventListener('submit', event => {
-            event.preventDefault();
+        const submit = form.querySelector('button[type="submit"]');
+        const label = submit.textContent;
 
-            const message =
-                document.getElementById('loginMessage');
+        form.addEventListener('submit', () => {
+            submit.disabled = true;
+            submit.textContent = 'Sedang masuk…';
+            form.setAttribute('aria-busy', 'true');
+        });
 
-            message.textContent =
-                'Login belum terhubung ke database.';
-
-            message.hidden = false;
-
+        window.addEventListener('pageshow', () => {
+            submit.disabled = false;
+            submit.textContent = label;
+            form.removeAttribute('aria-busy');
         });
     }
 });

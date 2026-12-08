@@ -14,7 +14,7 @@
         <h1 class="login-title" id="loginTitle">Selamat Datang</h1>
         <p class="login-subtitle">Silakan masuk untuk mengakses NORA.</p>
 
-        <form id="loginForm" method="POST">
+        <form id="loginForm" method="POST" action="{{ route('login.store') }}">
             @csrf
             <div class="login-field">
                 <label for="nik">NIK</label>
@@ -27,7 +27,9 @@
                            name="nik"
                            type="text"
                            autocomplete="username"
-                           placeholder="Masukkan NIK"
+                           placeholder="Masukkan NIK Anda"
+                           value="{{ old('nik', $nik ?? '') }}"
+                           @error('nik') aria-invalid="true" aria-describedby="loginMessage" @enderror
                            required>
                 </div>
             </div>
@@ -44,6 +46,7 @@
                            type="password"
                            autocomplete="current-password"
                            placeholder="Masukkan password"
+                           @error('password') aria-invalid="true" aria-describedby="loginMessage" @enderror
                            required>
 
                     <button type="button"
@@ -67,20 +70,17 @@
                 Login
             </button>
 
-            <p class="login-message"
-               id="loginMessage"
-               role="status"
-               hidden>
-            </p>
-
+            @if ($errors->any() || isset($loginError))
+                <div class="login-message" id="loginMessage" role="alert">
+                    @isset($loginError)
+                        <p>{{ $loginError }}</p>
+                    @endisset
+                    @foreach ($errors->all() as $error)
+                        <p>{{ $error }}</p>
+                    @endforeach
+                </div>
+            @endif
         </form>
-
-        @if (app()->environment('local'))
-            <div class="login-preview">
-                <a href="{{ route('dashboard') }}">Preview Staff</a>
-                <a href="{{ route('dashboard', ['preview' => 'admin']) }}">Preview Admin</a>
-            </div>
-        @endif
 
     </section>
 

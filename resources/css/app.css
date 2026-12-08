@@ -10,6 +10,7 @@
 @import './pages/login.css';
 @import './pages/users.css';
 @import './pages/customers.css';
+@import './pages/master-cv.css';
 
 @import './components/button.css';
 @import './components/card.css';

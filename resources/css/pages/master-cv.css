@@ -1,0 +1,63 @@
+#masterCvPage .empty-row {
+    white-space: normal;
+}
+
+#masterCvPage [aria-invalid="true"] {
+    border-color: var(--danger);
+}
+
+.cv-file-details {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+    margin: 0 0 8px;
+    font-size: 13px;
+}
+
+.cv-file-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.cv-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px 24px;
+    margin: 0 0 12px;
+    padding: 12px;
+}
+
+.cv-metrics dt,
+.cv-issues {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.cv-metrics dd {
+    margin: 2px 0 0;
+    font-weight: 600;
+}
+
+.cv-layout-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.cv-issues,
+.cv-draft-actions {
+    margin: 12px 0;
+}
+
+.cv-text {
+    overflow-wrap: anywhere;
+}
+
+#masterCvPage table caption {
+    text-align: left;
+    padding: 8px 0;
+    color: var(--text-secondary);
+}
+

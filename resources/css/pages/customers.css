@@ -25,3 +25,70 @@
     color: var(--success);
     border-color: currentColor;
 }
+
+.customer-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.customer-alert {
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.customer-alert-success {
+    color: #166534;
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+}
+
+.customer-alert-error {
+    color: #991b1b;
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.customer-alert p {
+    margin: 0;
+}
+
+.customer-alert p + p {
+    margin-top: 4px;
+}
+
+@media (max-width: 768px) {
+    .customer-actions {
+        gap: 4px;
+    }
+
+    .customers-pagination {
+        font-size: 12px;
+    }
+}
+#customersPage .form-control.customer-input-invalid {
+    border-color: #dc2626;
+}
+
+#customersPage .form-control.customer-input-invalid:focus {
+    border-color: #dc2626;
+    box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.10);
+    outline: none;
+}
+
+.customer-field-error {
+    margin: 4px 0 0;
+    color: #dc2626;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.5;
+}
+
+.customer-field-error[hidden] {
+    display: none;
+}

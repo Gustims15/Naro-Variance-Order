@@ -41,12 +41,26 @@
 
                     <div class="field">
                         <label for="importCustomer">Customer</label>
+
                         <select class="form-control"
                                 id="importCustomer"
                                 name="customer_id"
                                 required
-                                disabled>
-                            <option value="">Belum ada Customer</option>
+                                @disabled($customers->isEmpty())>
+
+                            <option value="">
+                                {{ $customers->isEmpty()
+                                    ? 'Belum ada Customer aktif'
+                                    : 'Pilih Customer' }}
+                            </option>
+
+                            @foreach ($customers as $customer)
+                                <option value="{{ $customer->Id }}"
+                                        @selected((string) old('customer_id') === (string) $customer->Id)>
+                                    {{ $customer->CustomerName }}
+                                </option>
+                            @endforeach
+
                         </select>
                     </div>
 
@@ -69,7 +83,6 @@
 
                         </select>
                     </div>
-
                 </div>
 
                 <section class="card import-file-information" id="importFileInformation"
@@ -102,11 +115,8 @@
                         Simpan File
                     </button>
                 </div>
-
             </form>
-
         </div>
-
     </section>
 
     <section class="card">
@@ -132,15 +142,21 @@
                         </td>
                     </tr>
                 </tbody>
-
             </table>
-
         </div>
 
     </section>
 
-    @include('components.export-modal')
+       <template id="importExportCustomerOptions">
+        <option value="all">Semua Customer</option>
 
+        @foreach ($exportCustomers as $customer)
+            <option value="{{ $customer->Id }}">
+                {{ $customer->CustomerName }}{{ $customer->IsActive ? '' : ' (Nonaktif)' }}
+            </option>
+        @endforeach
+    </template>
+    @include('components.export-modal')
 </div>
 
 @endsection

@@ -34,38 +34,4 @@ export function initModals() {
             }
         });
     });
-
-    const form = document.getElementById('dashboardExportForm');
-
-    if (!form) return;
-
-    const start = document.getElementById('exportStartDate');
-    const end = document.getElementById('exportEndDate');
-
-    function validate() {
-
-        end.min = start.value;
-
-        const invalid =
-            start.value &&
-            end.value &&
-            end.value < start.value;
-
-        end.setCustomValidity(
-            invalid
-                ? 'Periode akhir tidak boleh sebelum periode awal.'
-                : ''
-        );
-
-        if (end.value) {
-            end.reportValidity();
-        }
-    }
-
-    start.addEventListener('change', validate);
-    end.addEventListener('change', validate);
-
-    form.addEventListener('submit', event => {
-        event.preventDefault();
-    });
 }

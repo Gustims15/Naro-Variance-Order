@@ -2,31 +2,56 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Enums\UserRole;
+use App\Models\Concerns\HasBusinessColumns;
 use Database\Factories\UserFactory;
-use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
+    use HasBusinessColumns;
+
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
+    protected $table = 'dbo.Users';
+
+    protected $fillable = ['Nik', 'FullName'];
+
+    protected $hidden = ['Password'];
+
+    protected $authPasswordName = 'Password';
+
+    protected $rememberTokenName = '';
+
+    /** @return array<string, string> */
     protected function casts(): array
     {
         return [
-            'email_verified_at' => 'datetime',
-            'password' => 'hashed',
+            'Role' => UserRole::class,
+            'Password' => 'hashed',
+            'IsActive' => 'boolean',
         ];
+    }
+
+    /** @return HasMany<ActivityLog, $this> */
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class, 'UserId', 'Id');
+    }
+
+    /** @return HasMany<ImportBatch, $this> */
+    public function importBatches(): HasMany
+    {
+        return $this->hasMany(ImportBatch::class, 'UserId', 'Id');
+    }
+
+    /** @return HasMany<ExportRequest, $this> */
+    public function exportRequests(): HasMany
+    {
+        return $this->hasMany(ExportRequest::class, 'UserId', 'Id');
     }
 }

@@ -9,15 +9,10 @@
     <title>@yield('title', 'Dashboard') | NORA-PPC</title>
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
-
     @stack('styles')
 </head>
 
 <body>
-    @php
-        $previewRole = $previewRole ?? (app()->environment('local') && request()->query('preview') === 'admin' ? 'Admin' : 'Staff');
-    @endphp
-
     <div class="app-wrapper" id="appWrapper">
         @include('components.sidebar')
         <div class="main-wrapper">
@@ -34,9 +29,7 @@
                 aria-label="Tutup menu">
         </button>
     </div>
-
     @stack('scripts')
-
 </body>
 
 </html>

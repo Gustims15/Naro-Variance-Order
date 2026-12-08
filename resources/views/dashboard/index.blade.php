@@ -102,16 +102,35 @@
             <div class="modal-body">
                 <div class="field">
                     <label for="dashboardCustomer">Customer</label>
-                    <select class="form-control" id="dashboardCustomer">
+                    <select class="form-control"
+                            id="dashboardCustomer"
+                            name="customer_id">
                         <option value="all">Semua Customer</option>
+                        @foreach ($customers as $customer)
+                            <option value="{{ $customer->Id }}">
+                                {{ $customer->CustomerName }}{{ $customer->IsActive ? '' : ' (Nonaktif)' }}
+                            </option>
+                        @endforeach
                     </select>
                 </div>
 
                 <div class="field">
                     <label for="dashboardModelType">Model Type</label>
-                    <select class="form-control" id="dashboardModelType">
-                        <option value="all">Car Model</option>
+                    <select class="form-control"
+                            id="dashboardModelType"
+                            name="car_model_id"
+                            data-source-url="{{ route('car-models.index') }}"
+                            aria-describedby="dashboardModelTypeStatus"
+                            disabled>
+                        <option value="all">Semua Model Type</option>
                     </select>
+
+                    <small id="dashboardModelTypeStatus"
+                        class="dashboard-field-status"
+                        role="status"
+                        aria-live="polite">
+                        Belum ada Model Type yang tersedia.
+                    </small>
                 </div>
 
                 <div class="field">
@@ -128,7 +147,9 @@
                         id="resetDashboardFilter">
                     Reset
                 </button>
-                <button type="submit" class="btn btn-primary">
+                <button type="submit"
+                        class="btn btn-primary"
+                        id="applyDashboardFilter">
                     Terapkan
                 </button>
             </footer>
