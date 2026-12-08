@@ -12,7 +12,6 @@ use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -33,9 +32,8 @@ final class MasterCvManagement
         return $connection->transaction(function () use ($actor, $changeSet, $connection): CvPreview {
             CvVersionLock::acquire($connection, exclusive: false);
             $actor = $this->authorize($actor, $this->permission($changeSet));
-            $latest = CvVersion::query()->orderByDesc('VersionNumber')->first();
 
-            return $this->buildPreview($connection, $actor, $changeSet, $latest);
+            return $this->buildPreview($connection, $actor, $changeSet);
         });
     }
 
@@ -47,7 +45,7 @@ final class MasterCvManagement
             CvVersionLock::acquire($connection, exclusive: true);
             $actor = $this->authorize($actor, $this->permission($changeSet), hold: true);
             $latest = CvVersion::query()->orderByDesc('VersionNumber')->first();
-            $preview = $this->buildPreview($connection, $actor, $changeSet, $latest);
+            $preview = $this->buildPreview($connection, $actor, $changeSet, collectChanges: true);
 
             if (! hash_equals($preview->confirmation, $confirmation)) {
                 throw new CvPreviewChanged($preview);
@@ -56,7 +54,8 @@ final class MasterCvManagement
                 throw ValidationException::withMessages(['cv' => array_column($preview->errors, 'message')]);
             }
 
-            if ($preview->counts['new'] + $preview->counts['changed'] + $preview->counts['deactivated'] === 0) {
+            if ($changeSet->operation !== CvOperation::Delete
+                && $preview->counts['new'] + $preview->counts['changed'] + $preview->counts['deactivated'] === 0) {
                 return null;
             }
 
@@ -81,7 +80,15 @@ final class MasterCvManagement
                     'TotalActiveMappings' => $active + $counts['new'] - $counts['deactivated'],
                 ])->save();
 
-                $this->persistMappings($connection, $preview->rows, $version->Id, $context);
+                if ($changeSet->operation !== CvOperation::Delete || $counts['deactivated'] === 1) {
+                    $this->persistMappings($connection, $preview->changes, $version->Id, $context);
+                }
+                if ($changeSet->operation === CvOperation::Delete) {
+                    $connection->table('dbo.CvMappingDeletions')->insert($this->audit->insertAttributes($context, [
+                        'MappingId' => $changeSet->expectedMappingId,
+                        'VersionId' => $version->Id,
+                    ]));
+                }
 
                 return $version;
             });
@@ -92,7 +99,7 @@ final class MasterCvManagement
     {
         $this->authorize($actor, Permission::ViewMasterCv);
         if ($versionNumber < 1 || ! CvVersion::query()->where('VersionNumber', $versionNumber)->exists()) {
-            throw ValidationException::withMessages(['version' => 'CV version does not exist.']);
+            throw ValidationException::withMessages(['version' => 'Versi CV tidak ditemukan. Pilih versi yang tersedia.']);
         }
 
         return $this->productMappings($productNo)->atVersion($versionNumber)->first();
@@ -104,13 +111,6 @@ final class MasterCvManagement
         $this->authorize($actor, Permission::ViewMasterCv);
 
         return $this->orderedHistory($productNo)->get();
-    }
-
-    public function historyPage(User $actor, string $productNo): Paginator
-    {
-        $this->authorize($actor, Permission::ViewMasterCv);
-
-        return $this->orderedHistory($productNo)->simplePaginate(25);
     }
 
     /** @return Builder<CvMapping> */
@@ -136,13 +136,13 @@ final class MasterCvManagement
             $reason = CvChangeSet::validateReason($reason, required: true);
             $snapshot = SnapshotVersion::query()->lockForUpdate()->findOrFail($snapshotVersionId);
             if ($snapshot->CvVersionId !== $expectedCvVersionId) {
-                throw ValidationException::withMessages(['binding' => 'The snapshot CV binding changed. Reload and confirm the new binding.']);
+                throw ValidationException::withMessages(['binding' => 'Versi CV yang terhubung ke snapshot sudah berubah. Muat ulang halaman dan konfirmasi kembali.']);
             }
 
             $newVersionId = $newCvVersionNumber === null ? null : CvVersion::query()
                 ->where('VersionNumber', $newCvVersionNumber)->firstOrFail(['Id'])->Id;
             if ($newVersionId === $expectedCvVersionId) {
-                throw ValidationException::withMessages(['binding' => 'Select a different CV version.']);
+                throw ValidationException::withMessages(['binding' => 'Pilih versi CV yang berbeda dari versi saat ini.']);
             }
 
             return $this->audit->runWithContext(new AuditContext($actor->User), function () use ($snapshotVersionId, $expectedCvVersionId, $newVersionId, $reason): SnapshotCvBindingChange {
@@ -189,16 +189,63 @@ final class MasterCvManagement
             ]);
     }
 
-    private function buildPreview(Connection $connection, User $actor, CvChangeSet $changeSet, ?CvVersion $latest): CvPreview
+    private function buildPreview(Connection $connection, User $actor, CvChangeSet $changeSet, bool $collectChanges = false): CvPreview
     {
-        $rows = [];
+        $mappingIds = [];
+        $changes = [];
+        $previousCv = null;
+        $includePreviousCv = in_array($changeSet->operation, [CvOperation::Update, CvOperation::Correction, CvOperation::ProductCorrection], true);
         $errors = $changeSet->errors;
         $counts = ['new' => 0, 'changed' => 0, 'unchanged' => 0, 'deactivated' => 0];
         foreach (array_chunk($changeSet->rows, self::MATCH_BATCH_SIZE) as $batch) {
             $current = $this->activeMappings($connection, array_column($batch, 'productNo'));
+            if ($changeSet->operation === CvOperation::ProductCorrection) {
+                $source = $current['p'.$batch[0]['productNo']] ?? null;
+                if ($source === null || (int) $source->Id !== $changeSet->expectedMappingId) {
+                    $errors[] = ['code' => 'stale_product_mapping', 'message' => 'Mapping Product No lama sudah berubah. Kembali ke daftar dan pilih mapping aktif yang terbaru.'];
+                }
+                if (isset($current['p'.$batch[1]['productNo']])) {
+                    $errors[] = ['code' => 'active_replacement', 'message' => 'Product No baru sudah memiliki mapping aktif. Masukkan Product No lain.'];
+                }
+                if ($errors !== []) {
+                    break;
+                }
+            }
             foreach ($batch as ['productNo' => $productNo, 'cvCode' => $cvCode]) {
                 $mapping = $current['p'.$productNo] ?? null;
-                $error = $this->manualConflict($changeSet->operation, $productNo, $mapping !== null);
+                if ($changeSet->operation === CvOperation::Delete || $changeSet->operation === CvOperation::Reactivate) {
+                    $inactiveId = $mapping === null
+                        ? $this->productMappings($productNo)->withoutEagerLoads()->explicitlyInactive()->value('Id')
+                        : null;
+                    if ($changeSet->operation === CvOperation::Reactivate) {
+                        if ($inactiveId === null || ($changeSet->expectedMappingId !== null && (int) $inactiveId !== $changeSet->expectedMappingId)) {
+                            $errors[] = ['code' => 'invalid_operation', 'message' => 'Pilih mapping yang terakhir dinonaktifkan dari daftar.'];
+
+                            continue;
+                        }
+                    } else {
+                        $targetId = $mapping?->Id ?? $inactiveId;
+                        if ($targetId === null || (int) $targetId !== $changeSet->expectedMappingId) {
+                            $errors[] = ['code' => 'invalid_operation', 'message' => 'Data yang akan dihapus sudah berubah. Pilih kembali dari daftar.'];
+
+                            continue;
+                        }
+                        if ($mapping !== null) {
+                            $counts['deactivated']++;
+                            if ($collectChanges) {
+                                $changes[] = ['productNo' => $productNo, 'cvCode' => null, 'mappingId' => (int) $targetId];
+                            }
+                        }
+                        $mappingIds[] = (int) $targetId;
+
+                        continue;
+                    }
+                }
+                $error = $changeSet->operation !== CvOperation::ProductCorrection && $changeSet->expectedMappingId !== null
+                    && $changeSet->operation !== CvOperation::Reactivate
+                    && ($mapping === null || (int) $mapping->Id !== $changeSet->expectedMappingId)
+                    ? 'Mapping sudah berubah. Pilih data aktif terbaru dari daftar.'
+                    : $this->manualConflict($changeSet->operation, $productNo, $mapping !== null);
                 if ($error !== null) {
                     $errors[] = ['code' => 'invalid_operation', 'message' => $error];
 
@@ -213,13 +260,14 @@ final class MasterCvManagement
                 };
 
                 $counts[$status]++;
-                $rows[] = [
-                    'productNo' => $productNo,
-                    'cvCode' => $cvCode,
-                    'currentCvCode' => $mapping?->CvCode,
-                    'mappingId' => $mapping === null ? null : (int) $mapping->Id,
-                    'status' => $status,
-                ];
+                $mappingId = $mapping === null ? null : (int) $mapping->Id;
+                $mappingIds[] = $mappingId;
+                if ($includePreviousCv) {
+                    $previousCv ??= $mapping?->CvCode;
+                }
+                if ($collectChanges && $status !== 'unchanged') {
+                    $changes[] = compact('productNo', 'cvCode', 'mappingId');
+                }
             }
         }
 
@@ -228,26 +276,34 @@ final class MasterCvManagement
             throw new LogicException('An application key is required to confirm CV previews.');
         }
 
+        $confirmationInput = get_object_vars($changeSet);
+        if ($changeSet->expectedMappingId === null) {
+            unset($confirmationInput['expectedMappingId']);
+        }
+        $confirmationData = [$actor->Id, $confirmationInput, $mappingIds, $errors];
+        if ($changeSet->operation === CvOperation::Delete) {
+            $confirmationData[] = $counts['deactivated'];
+        }
+
         return new CvPreview(
-            $latest?->VersionNumber,
             $changeSet->inputRows,
             count($changeSet->rows),
             $changeSet->duplicates,
-            $rows,
+            $previousCv,
+            $changes,
             $counts,
             $changeSet->warnings,
             $errors,
-            hash_hmac('sha256', json_encode([$actor->Id, $changeSet, array_column($rows, 'mappingId'), $errors], JSON_THROW_ON_ERROR), $key),
+            hash_hmac('sha256', json_encode($confirmationData, JSON_THROW_ON_ERROR), $key),
         );
     }
 
     private function manualConflict(CvOperation $operation, string $productNo, bool $isActive): ?string
     {
         return match ($operation) {
-            CvOperation::Import => null,
-            CvOperation::Update, CvOperation::Correction, CvOperation::Deactivation => $isActive ? null : 'The product has no active CV mapping.',
-            CvOperation::Create => $isActive || $this->productMappings($productNo)->exists() ? 'The product is already known. Update or reactivate it.' : null,
-            CvOperation::Reactivate => $isActive || ! $this->productMappings($productNo)->exists() ? 'An inactive historical mapping is required for reactivation.' : null,
+            CvOperation::Import, CvOperation::ProductCorrection, CvOperation::Reactivate, CvOperation::Delete => null,
+            CvOperation::Update, CvOperation::Correction, CvOperation::Deactivation => $isActive ? null : 'Product No ini tidak memiliki mapping CV aktif. Pilih mapping yang masih aktif.',
+            CvOperation::Create => $isActive || $this->productMappings($productNo)->exists() ? 'Product No ini sudah terdaftar. Ubah mapping aktif atau aktifkan kembali mapping lama.' : null,
         };
     }
 
@@ -272,15 +328,12 @@ final class MasterCvManagement
         return $active;
     }
 
-    /** @param array<int, CvPlanRow> $changes */
+    /** @param list<array{productNo: string, cvCode: ?string, mappingId: ?int}> $changes */
     private function persistMappings(Connection $connection, array $changes, int $versionId, AuditContext $context): void
     {
         $codes = [];
         $closingIds = [];
         foreach ($changes as $change) {
-            if ($change['status'] === 'unchanged') {
-                continue;
-            }
             if ($change['cvCode'] !== null) {
                 $codes['c'.$change['cvCode']] = $change['cvCode'];
             }
@@ -303,7 +356,7 @@ final class MasterCvManagement
         $batchSize = $this->audit->maxRowsPerInsert(3);
         $audit = $this->audit->insertAttributes($context);
         foreach ($changes as $change) {
-            if ($change['cvCode'] === null || $change['status'] === 'unchanged') {
+            if ($change['cvCode'] === null) {
                 continue;
             }
 

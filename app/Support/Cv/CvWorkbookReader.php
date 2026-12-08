@@ -26,20 +26,21 @@ final class CvWorkbookReader
         $originalFileName = basename(str_replace('\\', '/', $originalFileName));
         if ($worksheet === '' || $headerRow < 1 || $headerRow > 1048576
             || ! $this->validColumn($productColumn) || ! $this->validColumn($cvColumn) || $productColumn === $cvColumn) {
-            throw new InvalidArgumentException('Select the worksheet, header row, and two distinct identifier columns.');
+            throw new InvalidArgumentException('Pilih worksheet, isi nomor baris judul yang valid, dan gunakan kolom Excel yang berbeda untuk Product No dan CV.');
         }
         if ($originalFileName === '' || strlen($originalFileName) > 255 || ! mb_check_encoding($originalFileName, 'UTF-8')
             || preg_match('/\p{Cc}/u', $originalFileName) !== 0 || ! is_file($path) || ! is_readable($path)) {
-            throw new InvalidArgumentException('The workbook path or original filename is invalid.');
+            throw new InvalidArgumentException('File tidak dapat diakses atau namanya tidak valid. Gunakan nama file yang lebih pendek dan unggah ulang.');
         }
 
         $hash = hash_file('sha256', $path);
         if ($hash === false) {
-            throw new InvalidArgumentException('The workbook could not be fingerprinted.');
+            throw new InvalidArgumentException('File gagal diverifikasi. Simpan salinan file lalu unggah ulang.');
         }
 
         try {
-            $reader = IOFactory::createReader(IOFactory::identify($path, [IOFactory::READER_XLSX, IOFactory::READER_XLS]));
+            $format = IOFactory::identify($path, [IOFactory::READER_XLSX, IOFactory::READER_XLS]);
+            $reader = $format === IOFactory::READER_XLSX ? new CvXlsxReader : new CvXlsReader;
             $filter = new class($headerRow, $productColumn, $cvColumn, $maxDataRows) implements IReadFilter
             {
                 public bool $rowLimitExceeded = false;
@@ -60,7 +61,7 @@ final class CvWorkbookReader
                     return true;
                 }
             };
-            $reader->setLoadSheetsOnly($worksheet)->setReadDataOnly(true)->setReadEmptyCells(false)->setReadFilter($filter);
+            $reader->setLoadSheetsOnly($worksheet)->setReadEmptyCells(false)->setReadFilter($filter);
             $workbook = $reader->load($path);
         } catch (SpreadsheetException) {
             $missing = false;
@@ -74,44 +75,48 @@ final class CvWorkbookReader
 
             return CvChangeSet::workbook([], 0, 0, [], [
                 $missing
-                    ? $this->issue('missing_worksheet', 'The selected worksheet was not found.', $worksheet, $headerRow, $productColumn)
-                    : $this->issue('invalid_workbook', 'The file could not be read as XLSX or XLS.', $worksheet, $headerRow, $productColumn),
+                    ? $this->issue('missing_worksheet', 'Worksheet tidak ditemukan. Pilih worksheet yang tersedia di file Excel.', $worksheet, $headerRow, $productColumn)
+                    : $this->issue('invalid_workbook', 'File Excel tidak dapat dibaca. Buka dan simpan ulang sebagai XLSX atau XLS, lalu unggah kembali.', $worksheet, $headerRow, $productColumn),
             ], $originalFileName, $hash);
         }
 
         try {
             if ($filter->rowLimitExceeded) {
                 return CvChangeSet::workbook([], 0, 0, [], [
-                    $this->issue('row_limit', "The workbook exceeds the {$maxDataRows} row import limit.", $worksheet, $headerRow + $maxDataRows + 1, $productColumn),
+                    $this->issue('row_limit', "Data melebihi batas {$maxDataRows} baris. Kurangi jumlah baris atau bagi data ke beberapa file.", $worksheet, $headerRow + $maxDataRows + 1, $productColumn),
                 ], $originalFileName, $hash);
             }
             $sheet = $workbook->getSheetByName($worksheet);
             if ($sheet === null || $sheet->getTitle() !== $worksheet) {
                 return CvChangeSet::workbook([], 0, 0, [], [
-                    $this->issue('missing_worksheet', 'The selected worksheet was not found.', $worksheet, $headerRow, $productColumn),
+                    $this->issue('missing_worksheet', 'Worksheet tidak ditemukan. Pilih worksheet yang tersedia di file Excel.', $worksheet, $headerRow, $productColumn),
                 ], $originalFileName, $hash);
             }
 
-            return $this->extract($sheet, $headerRow, $productColumn, $cvColumn, $originalFileName, $hash);
+            return $this->extract($sheet, $headerRow, $productColumn, $cvColumn, $originalFileName, $hash, $reader->identifierErrors, $reader->formulaResults);
         } finally {
             $workbook->disconnectWorksheets();
         }
     }
 
-    private function extract(Worksheet $sheet, int $headerRow, string $productColumn, string $cvColumn, string $fileName, string $hash): CvChangeSet
+    /**
+     * @param  array<string, string>  $identifierErrors
+     * @param  array<string, int|float|string>  $formulaResults
+     */
+    private function extract(Worksheet $sheet, int $headerRow, string $productColumn, string $cvColumn, string $fileName, string $hash, array $identifierErrors, array $formulaResults): CvChangeSet
     {
         $worksheet = $sheet->getTitle();
         $errors = [];
-        foreach ([$productColumn => '/\AProduct No\.?\z/iu', $cvColumn => '/\ACV\z/iu'] as $column => $label) {
+        foreach ([$productColumn => 'Product No', $cvColumn => 'CV'] as $column => $label) {
             $cell = $sheet->getCell($column.$headerRow);
             try {
-                $header = CvIdentifier::excelText($cell);
-                $header = preg_replace('/\A\p{Z}+|\p{Z}+\z/u', '', $header);
-                if ($header === null || preg_match($label, $header) !== 1) {
-                    throw new InvalidArgumentException('Header does not match the selected identifier column.');
-                }
-            } catch (InvalidArgumentException $e) {
-                $errors[] = $this->issue('invalid_header', $e->getMessage(), $worksheet, $headerRow, $column);
+                $header = preg_replace('/\A\p{Z}+|\p{Z}+\z/u', '', CvIdentifier::excelText($cell));
+            } catch (InvalidArgumentException) {
+                $header = null;
+            }
+            $pattern = $column === $productColumn ? '/\AProduct No\.?\z/iu' : '/\ACV\z/iu';
+            if (isset($identifierErrors[$column.$headerRow]) || isset($formulaResults[$column.$headerRow]) || $header === null || preg_match($pattern, $header) !== 1) {
+                $errors[] = $this->issue('invalid_header', "Judul kolom tidak sesuai. Pilih kolom dengan judul teks \"{$label}\" pada baris ini.", $worksheet, $headerRow, $column);
             }
         }
 
@@ -123,19 +128,31 @@ final class CvWorkbookReader
         $warnings = [];
         $duplicates = 0;
         $input = 0;
+        $formulaWarning = null;
         $lastRow = max($sheet->getHighestDataRow($productColumn), $sheet->getHighestDataRow($cvColumn));
+        foreach (array_keys($identifierErrors) as $address) {
+            [, $sourceRow] = Coordinate::coordinateFromString($address);
+            $lastRow = max($lastRow, (int) $sourceRow);
+        }
         for ($row = $headerRow + 1; $row <= $lastRow; $row++) {
             $productCell = $sheet->cellExists($productColumn.$row) ? $sheet->getCell($productColumn.$row) : null;
             $cvCell = $sheet->cellExists($cvColumn.$row) ? $sheet->getCell($cvColumn.$row) : null;
-            if ($productCell?->getValue() === null && $cvCell?->getValue() === null) {
+            $productError = $identifierErrors[$productColumn.$row] ?? null;
+            $cvError = $identifierErrors[$cvColumn.$row] ?? null;
+            if ($productCell?->getValue() === null && $cvCell?->getValue() === null && $productError === null && $cvError === null) {
                 continue;
             }
 
             $input++;
-            $productNo = $this->identifier($productCell, CvIdentifier::productNo(...), $worksheet, $row, $productColumn, $errors);
-            $cvCode = $this->identifier($cvCell, CvIdentifier::cvCode(...), $worksheet, $row, $cvColumn, $errors);
+            $productResult = $formulaResults[$productColumn.$row] ?? null;
+            $cvResult = $formulaResults[$cvColumn.$row] ?? null;
+            $productNo = $this->identifier($productCell, $productError, $productResult, CvIdentifier::productNo(...), $worksheet, $row, $productColumn, $errors);
+            $cvCode = $this->identifier($cvCell, $cvError, $cvResult, CvIdentifier::cvCode(...), $worksheet, $row, $cvColumn, $errors);
             if ($productNo === null || $cvCode === null) {
                 continue;
+            }
+            if ($formulaWarning === null && ($productResult !== null || $cvResult !== null)) {
+                $formulaWarning = $this->issue('cached_formula_result', 'Identifier dari rumus memakai hasil terakhir yang tersimpan di Excel dan mungkin belum diperbarui. Jika hasilnya meragukan, hitung ulang di Excel, simpan file, lalu unggah kembali.', $worksheet, $row, $productResult !== null ? $productColumn : $cvColumn);
             }
 
             $key = 'p'.$productNo;
@@ -147,30 +164,38 @@ final class CvWorkbookReader
 
             $duplicates++;
             if ($rows[$key]['cvCode'] === $cvCode) {
-                $warnings[] = $this->issue('duplicate_same_cv', 'This Product No repeats the same CV.', $worksheet, $row, $productColumn);
+                $warnings[] = $this->issue('duplicate_same_cv', 'Product No dan CV ini sudah muncul di baris lain. Hapus baris duplikat atau konfirmasi untuk melanjutkan.', $worksheet, $row, $productColumn);
             } else {
-                $errors[] = $this->issue('duplicate_conflict', 'This Product No also has a different CV.', $worksheet, $row, $cvColumn);
+                $errors[] = $this->issue('duplicate_conflict', 'Product No ini memiliki CV berbeda di baris lain. Sisakan satu CV yang benar untuk Product No tersebut.', $worksheet, $row, $cvColumn);
             }
         }
 
         if ($input === 0) {
-            $errors[] = $this->issue('empty_workbook', 'The selected columns contain no mapping rows.', $worksheet, $headerRow + 1, $productColumn);
+            $errors[] = $this->issue('empty_workbook', 'Tidak ada data mapping. Isi Product No dan CV di bawah judul kolom atau periksa posisi judul yang dipilih.', $worksheet, $headerRow + 1, $productColumn);
+        }
+        if ($formulaWarning !== null) {
+            array_unshift($warnings, $formulaWarning);
         }
 
         return CvChangeSet::workbook(array_values($rows), $input, $duplicates, $warnings, $errors, $fileName, $hash);
     }
 
     /** @param list<CvIssue> $errors */
-    private function identifier(?Cell $cell, callable $normalize, string $worksheet, int $row, string $column, array &$errors): ?string
+    private function identifier(?Cell $cell, ?string $sourceError, int|float|string|null $formulaResult, callable $normalize, string $worksheet, int $row, string $column, array &$errors): ?string
     {
+        if ($sourceError !== null) {
+            $errors[] = $this->issue('invalid_identifier', $sourceError, $worksheet, $row, $column);
+
+            return null;
+        }
         if ($cell === null || $cell->getValue() === null || $cell->getValue() === '') {
-            $errors[] = $this->issue('missing_identifier', 'Identifier is required.', $worksheet, $row, $column);
+            $errors[] = $this->issue('missing_identifier', 'Sel wajib diisi. Masukkan Product No atau CV sesuai judul kolomnya.', $worksheet, $row, $column);
 
             return null;
         }
 
         try {
-            return $normalize(CvIdentifier::excelText($cell));
+            return $normalize(CvIdentifier::excelIdentifier($cell, $formulaResult));
         } catch (InvalidArgumentException $exception) {
             $errors[] = $this->issue('invalid_identifier', $exception->getMessage(), $worksheet, $row, $column);
 

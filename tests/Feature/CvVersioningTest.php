@@ -39,20 +39,16 @@ class CvVersioningTest extends TestCase
 
         $file = tempnam(sys_get_temp_dir(), 'bf08-xlsx-');
         try {
-            (new Xlsx($workbook))->save($file);
+            (new Xlsx($workbook))->setPreCalculateFormulas(false)->save($file);
             $loaded = IOFactory::createReader('Xlsx')->load($file);
             $sheet = $loaded->getActiveSheet();
 
             $this->assertSame("00Ab\u{00E9}", CvIdentifier::productNo(CvIdentifier::excelText($sheet->getCell('A1'))));
             $this->assertSame("e\u{0301}", CvIdentifier::cvCode(CvIdentifier::excelText($sheet->getCell('A2'))));
-            foreach (['A3', 'A4'] as $address) {
-                try {
-                    CvIdentifier::excelText($sheet->getCell($address));
-                    $this->fail("Expected Excel cell {$address} to be rejected.");
-                } catch (InvalidArgumentException $exception) {
-                    $this->assertStringContainsString('plain text', $exception->getMessage());
-                }
-            }
+            $this->assertSame('00123', CvIdentifier::excelIdentifier($sheet->getCell('A4')));
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('Hasil rumus kosong atau belum tersimpan.');
+            CvIdentifier::excelIdentifier($sheet->getCell('A3'));
         } finally {
             unlink($file);
         }
@@ -77,16 +73,17 @@ class CvVersioningTest extends TestCase
     public function test_live_schema_matches_the_versioning_contract(): void
     {
         $db = $this->database();
-        $this->assertSame(23, (int) $db->scalar('SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0'));
+        $this->assertSame(24, (int) $db->scalar('SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0'));
         $columns = $db->select(<<<'SQL'
             SELECT OBJECT_NAME(object_id) AS TableName, COUNT(*) AS ColumnCount
             FROM sys.columns
-            WHERE OBJECT_NAME(object_id) IN ('MasterCvs','CvVersions','CvMappings','SnapshotVersions','SnapshotCvBindingChanges')
+            WHERE OBJECT_NAME(object_id) IN ('MasterCvs','CvVersions','CvMappings','SnapshotVersions','SnapshotCvBindingChanges','CvMappingDeletions')
             GROUP BY object_id
             SQL);
         $this->assertEquals([
             'MasterCvs' => 9, 'CvVersions' => 19, 'CvMappings' => 11,
             'SnapshotVersions' => 17, 'SnapshotCvBindingChanges' => 11,
+            'CvMappingDeletions' => 8,
         ], array_column($columns, 'ColumnCount', 'TableName'));
         $this->assertSame(3, (int) $db->scalar(<<<'SQL'
             SELECT COUNT(*) FROM sys.columns

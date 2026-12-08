@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 class CvMapping extends Model
 {
@@ -45,6 +46,23 @@ class CvMapping extends Model
         return $query->whereHas('fromVersion', fn (Builder $from): Builder => $from->where('VersionNumber', '<=', $versionNumber))
             ->where(fn (Builder $range): Builder => $range->whereNull('ToVersionId')
                 ->orWhereHas('toVersion', fn (Builder $to): Builder => $to->where('VersionNumber', '>', $versionNumber)));
+    }
+
+    /**
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeExplicitlyInactive(Builder $query): Builder
+    {
+        return $query->whereHas('toVersion', fn (Builder $closed): Builder => $closed->where('SourceType', 'DEACTIVATION'))
+            ->whereNotExists(fn (QueryBuilder $deleted): QueryBuilder => $deleted->selectRaw('1')
+                ->from('dbo.CvMappingDeletions')->whereColumn('MappingId', 'dbo.CvMappings.Id'))
+            ->whereNotExists(fn (QueryBuilder $newer): QueryBuilder => $newer->selectRaw('1')
+                ->from('dbo.CvMappings as candidate')
+                ->join('dbo.CvVersions as started', 'started.Id', '=', 'candidate.FromVersionId')
+                ->join('dbo.CvVersions as original', 'original.Id', '=', 'dbo.CvMappings.FromVersionId')
+                ->whereColumn('candidate.ProductNo', 'dbo.CvMappings.ProductNo')
+                ->whereColumn('started.VersionNumber', '>', 'original.VersionNumber'));
     }
 
     /** @return BelongsTo<MasterCv, $this> */

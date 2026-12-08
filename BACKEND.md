@@ -986,3 +986,171 @@ The workbook probe samples the first 30 rows and 64 columns to suggest a unique 
 The minimum additional grants for the active CV workflow are SELECT and INSERT on MasterCvs, CvVersions, and CvMappings, plus UPDATE on only CvMappings.ToVersionId, UpdateDate, UpdateUser, and UpdatePc. Read-only activation needs SELECT on those three tables. Existing Users access remains required. Runtime requires local write access to private staging and receives no CV DELETE, DDL, MasterCvs UPDATE, or snapshot binding write grant for this workflow. ActivityLogs remains a BF-09 integration.
 
 CV coverage per Customer, missing CV, and change impact require imported order snapshots. The Master CV page reports their deferred state until the Import Order Engine supplies those inputs.
+
+## BF-08.11 to BF-08.13 - Final Testing and Activation
+
+Date: 2026-12-08
+
+- Full regression: PASS.
+- Tests: 285.
+- Assertions: 12443.
+- Execution time: 35.531 seconds.
+- Peak test memory: 132 MB.
+- PHPUnit exit code: 0.
+- Temporary PHPUnit memory limit: 256 MB.
+- Database record counts matched the expected baseline.
+- DBCC integrity checks reported no visible errors.
+- Minimum Master CV SQL permissions granted.
+- Master CV read and write features enabled.
+- Runtime release: NoraPpc-Runtime-BF0813.
+- Master CV and Version History accessible.
+- Previous release BF0842 retained for rollback.
+- HTTP performance testing for 20,000 mappings deferred.
+- Final live Admin and Staff authorization verification pending confirmation.
+- Activity Logging integration deferred to BF-09.
+
+## BF-08.14 dan BF-08.15 — Konversi identifier dan validasi Master CV
+
+Reader sebelumnya mewajibkan sel Text dan memakai mode data-only yang membuang format angka. Karena itu, Product No bertipe Number ditolak dan pola zero-padding serta format tanggal tidak bisa dibedakan.
+
+Product No dan CV kini menerima Text dan bilangan bulat yang aman di XLS serta XLSX. Sel Number memakai format General atau pola nol seperti `00000`, dengan nilai absolut maksimum 999.999.999.999.999. Konversi menghasilkan string desimal tanpa notasi ilmiah. Sel Text mempertahankan nol di depan, kapitalisasi, Unicode, dan spasi internal. Normalisasi bersama tetap membuang pemisah Unicode di tepi, menolak karakter kontrol, dan membatasi Product No hingga 100 byte serta CV hingga 50 byte.
+
+Rumus, tanggal atau waktu, pecahan, boolean, sel error, format angka ambigu, dan angka yang berisiko kehilangan presisi ditolak. Reader XLSX juga memeriksa tanggal ISO dan angka mentah yang dapat dibulatkan menjadi bilangan bulat saat dibaca. Nol di depan atau digit yang sudah hilang dari file sumber tidak bisa dipulihkan. Tanggal serial yang sudah disimpan sebagai Number General tanpa metadata tanggal tidak bisa dibedakan dari identifier numerik.
+
+Pesan validasi Master CV menggunakan Bahasa Indonesia dan menjelaskan cara memperbaiki temuan. Kode masalah serta lokasi worksheet, baris, dan kolom tetap tersedia. Product No dan CV hasil konversi mengikuti aturan duplikat yang sama dengan Text. Duplikat dengan CV sama menghasilkan WARNING yang perlu dikonfirmasi. CV yang berbeda untuk Product No yang sama menghasilkan ERROR dan memblokir penyimpanan. Alur pratinjau, konfirmasi, CV Versioning, dan transaksi atomik menggunakan mekanisme yang sudah ada.
+
+File yang diperbarui meliputi `app/Support/Cv/{CvIdentifier,CvWorkbookReader,CvXlsxReader,CvWorkbookLayout,CvChangeSet,MasterCvManagement}.php`, `app/Http/Controllers/MasterCvController.php`, `resources/views/master-cv/draft.blade.php`, dan tes `CvWorkbookReaderTest`, `CvVersioningTest`, serta `MasterCvWorkflowTest`.
+
+**Hasil 2026-12-08 — PASS.** PHPUnit menjalankan empat suite terkait (reader, versioning, management, dan workflow) dengan 53 tes dan 561 assertion dalam 34,820 detik. Tes integrasi memakai `Nora_ppc_BF08_Test` melalui TLS terverifikasi. Percobaan awal dari sandbox gagal di koneksi ODBC. Percobaan ulang dengan akses lokal berhasil dengan guard database uji yang sama. Pint juga lulus.
+
+Pekerjaan dilakukan di direktori development. Runtime aktif `NoraPpc-Runtime-BF0813` dan skema database tetap seperti saat aktivasi BF-08.13. BF-08.16 menunggu review.
+
+## BF-08.14A — Hasil formula Excel pada Master CV
+
+Product No dan CV dapat memakai hasil formula terakhir yang tersimpan dalam XLS dan XLSX. Reader membaca nilai dan tipe cache dari workbook lokal, tanpa menjalankan formula atau membuka referensi eksternal. Hanya identifier yang telah dikonversi dan dinormalisasi yang masuk ke pratinjau serta publikasi. Teks mempertahankan nol di depan, Unicode, kapitalisasi, dan spasi internal. Cache numerik mengikuti aturan bilangan bulat aman dan zero-padding BF-08.14.
+
+Cache kosong, belum tersimpan, error, atau ambigu menghasilkan ERROR berbahasa Indonesia dengan panduan perbaikan. Pratinjau memberi satu WARNING jika menggunakan hasil formula tersimpan karena nilainya mungkin belum diperbarui. Operator mengonfirmasi peringatan melalui alur yang sudah ada. Pencegahan duplikat, versioning, dan transaksi publikasi tetap menggunakan mekanisme yang sama.
+
+Kesegaran cache bergantung pada file sumber. Untuk XLS, jika aplikasi pembuat file menulis angka 0 sebagai cache numerik biasa, angka tersebut tidak bisa dibedakan dari hasil formula 0 yang sah.
+
+Perubahan mencakup `CvIdentifier.php`, `CvWorkbookReader.php`, `CvXlsReader.php`, `CvXlsxReader.php`, `CvWorkbookReaderTest.php`, `CvVersioningTest.php`, dan `MasterCvWorkflowTest.php`. Fixture XLS dan XLSX menyimpan cache yang disengaja berbeda dari hasil perhitungan rumus untuk membuktikan bahwa reader menggunakan nilai tersimpan.
+
+**Hasil 2026-12-08 — PASS.** Pengujian terarah reader, versioning, management, dan workflow lulus dengan 55 tes dan 620 assertion dalam 26,582 detik. Tes integrasi memakai `Nora_ppc_BF08_Test` melalui TLS terverifikasi. Setelah penyesuaian urutan peringatan, 10 tes reader dan 1 tes konfirmasi workflow kembali lulus dengan total 178 assertion. Pint lulus. Perubahan hanya di development.
+
+## BF-08.16 dan BF-08.17 — Koreksi Product No dan antarmuka Master CV
+
+Koreksi Product No mewajibkan alasan, CV, dan nomor pengganti. Pratinjau menampilkan Product No lama dan baru. Publikasi memeriksa ulang ID mapping sumber serta konflik mapping aktif di bawah lock versi, lalu menutup mapping lama dan membuka mapping pengganti dalam satu versi CORRECTION dan satu transaksi. Versi mencatat satu mapping baru dan satu mapping ditutup. Riwayat versi lama dan Product No pada snapshot Order tetap dapat ditelusuri melalui data aslinya.
+
+Daftar Master CV menampilkan ringkasan, pencarian, filter, paginasi, dan menu aksi di luar area potong tabel. Modal menyesuaikan isian dengan jenis tindakan. Import Excel menampilkan nama dan ukuran file serta indikator pembacaan. Pratinjau memisahkan peringatan dan kesalahan, menunjukkan batas tampilan, dan mewajibkan konfirmasi sebelum publikasi. Monitoring CV disembunyikan selama integrasi Import Order tertunda.
+
+Riwayat versi membedakan Tambah Manual, Ubah CV, dan Aktifkan Kembali berdasarkan counter dan riwayat mapping. Detail versi menampilkan metadata dan transisi yang bisa ditelusuri dari rentang mapping. Untuk produk tidak berubah, database menyimpan jumlah saja. Detail tidak mengarang daftar produk yang tidak berubah.
+
+Perubahan mencakup `CvOperation`, `CvChangeSet`, `MasterCvManagement`, `MasterCvController`, `CvVersion`, rute Master CV, halaman Blade Master CV, `master-cv.css`, `master-cv.js`, serta tes `MasterCvManagementTest` dan `MasterCvWorkflowTest`. Tidak ada migration atau dependensi baru.
+
+**Hasil 2026-12-08 — PASS.** PHPUnit lulus dengan 56 tes dan 675 assertion dalam 22,670 detik pada `Nora_ppc_BF08_Test` melalui TLS terverifikasi. Pint dan build Vite lulus. Chrome headless memverifikasi modal, dropdown pada viewport 390 px, filter, koreksi Product No, import dengan hasil formula tersimpan, ganti file, konfirmasi peringatan, detail versi, dan riwayat produk.
+
+Preview development tersedia di `http://127.0.0.1:8001/master-cv` dan menggunakan database `Nora_ppc_BF0817_Preview` untuk akun dan data demo. Aplikasi port 8000 tetap memakai release aktif BF0813. BF-08.18 menunggu review.
+
+## BF-08.16A — Pratinjau Import Excel dalam modal
+
+Unggah dan Tinjau mengirim file melalui Fetch dan menampilkan status pembacaan. Setelah validasi, modal unggah ditutup dan modal lebar menampilkan pilihan worksheet, baris judul, dan kolom jika struktur ambigu, atau langsung menampilkan Tinjau Data Import. Konten modal dapat digulir dengan tombol tetap terlihat. Pratinjau menampilkan maksimal 50 baris serta 50 temuan per jenis dan menyembunyikan nomor versi.
+
+Perubahan valid dapat disimpan dari modal yang sama. Peringatan, termasuk hasil formula tersimpan, harus dikonfirmasi sebelum simpan. Konflik dan kesalahan mencegah simpan dan menawarkan Ganti File. Impor tanpa perubahan hanya menampilkan Tutup. Setelah commit, modal ditutup, hasil ditampilkan, dan ringkasan serta daftar diperbarui melalui Fetch dengan filter dan halaman saat ini. Halaman tinjauan terpisah hanya digunakan untuk perubahan manual.
+
+Controller mempertahankan endpoint staging, pemilihan struktur, pratinjau dan commit. Respons JSON mengirim bagian Blade terbatas, dengan HTTP 409 dan pratinjau terbaru jika konfirmasi sudah tidak berlaku. Staging tetap memverifikasi pemilik dan masa berlaku. Commit menggunakan data staging tanpa membuka ulang Excel. CSRF, authorization, idempotensi, CV Versioning, dan transaksi atomik tetap berlaku.
+
+Perubahan mencakup `MasterCvController`, Blade daftar, modal dan tinjauan Master CV, `master-cv.js`, `master-cv.css`, dan `MasterCvWorkflowTest`. **Hasil 2026-12-08 — PASS.** Empat suite Master CV lulus dengan 56 tes dan 727 assertion dalam 41,912 detik pada `Nora_ppc_BF08_Test` melalui TLS terverifikasi. Pint dan build Vite lulus. Chrome menguji satu modal terbuka, layout ambigu, loading, pencegahan submit ganda, konfirmasi formula, penolakan POST tanpa token dari klien non-browser, konflik, tanpa perubahan, ganti file, penyegaran tabel tanpa navigasi, dan scroll dengan footer tetap terlihat pada viewport 390 px.
+
+Preview yang diperbarui tersedia di `http://127.0.0.1:8001/master-cv` dengan database demo `Nora_ppc_BF0817_Preview`. Tidak ada perubahan skema, dependensi, atau deployment ke port 8000.
+
+### Final review BF-08.16A
+
+Ringkasan Produk Aktif, Kode CV Terdaftar, dan Versi Terbaru dihapus beserta tiga kueri agregasinya. Tampilan Riwayat Product No., Riwayat Versi, dan Detail Versi beserta route, controller, kueri, dan aturan CSS khususnya dihapus. File yang dihapus adalah `history.blade.php`, `versions.blade.php`, dan `version-details.blade.php` di `resources/views/master-cv`.
+
+Mapping aktif menyediakan Edit Data dan Nonaktifkan di menu titik tiga. Mapping nonaktif menyediakan Aktifkan Kembali. Staff tetap hanya dapat membaca daftar. Ikon pensil, form Alasan, form Product No pengganti yang terpisah, dan validasi input terkait dihapus. Edit Data mengubah Product No. dan CV dalam satu form. Perubahan nomor menutup mapping lama dan membuka mapping baru secara atomik. Edit dan penonaktifan memverifikasi ulang ID mapping aktif. Pratinjau Excel tetap berupa modal.
+
+Versioning, relasi historis, lookup versi, dan audit internal dipertahankan untuk integritas data dan snapshot. Skema mewajibkan `ChangeReason` untuk CORRECTION dan DEACTIVATION, sehingga server mengisi keterangan tindakan standar untuk perubahan melalui UI. Alasan historis tetap tersimpan. Endpoint staging, konfirmasi, dan commit tetap dipakai oleh alur manual dan impor.
+
+**Hasil final review — PASS.** Empat suite Master CV lulus dengan 56 tes dan 735 assertion pada `Nora_ppc_BF08_Test`. Chrome memverifikasi ketujuh poin pada port 8001, termasuk tiga URL riwayat yang mengembalikan HTTP 404, edit kedua identifier, penonaktifan, aktivasi ulang, dan pratinjau import dalam modal. Pint dan build Vite lulus. Port 8000 tetap memakai runtime aktif.
+
+## BF-08.16B — Status mapping, penghapusan logis, dan alur modal
+
+Daftar hanya menampilkan mapping terbuka dan mapping terkini yang secara eksplisit ditutup oleh versi DEACTIVATION. Koreksi Product No menutup rentang lama pada versi CORRECTION sehingga nomor lama hilang dari semua filter. Hapus Data tersedia untuk mapping aktif dan nonaktif. Penghapusan aktif menutup rentang dan mencatat event pada versi yang sama, sedangkan penghapusan nonaktif hanya menambahkan event pada versi baru. Data historis dan binding snapshot tetap memakai rentang asli. Impor ulang identifier yang pernah dikoreksi atau dihapus membuka rentang aktif baru. Aktivasi ulang langsung hanya tersedia untuk mapping yang terakhir dinonaktifkan dan masih tercantum pada daftar.
+
+Migration `2026_12_08_133253_add_cv_mapping_deletions` menambah satu tabel append-only dengan FK ke mapping dan versi serta kolom audit pendaftaran. Event terstruktur membedakan penghapusan dari CORRECTION dan DEACTIVATION tanpa memeriksa teks `ChangeReason`. Trigger memverifikasi transaksi publikasi, versi terkini, dan mapping yang memenuhi syarat. Rollback migration ditolak jika sudah ada event penghapusan. Migration diterapkan hanya pada `Nora_ppc_BF08_Test` dan `Nora_ppc_BF0817_Preview`. Rilis mendatang memerlukan migration dan grant SELECT/INSERT pada tabel baru sebelum fitur diaktifkan di runtime utama.
+
+Seluruh aksi memakai satu alur Fetch dan modal konfirmasi di halaman Master CV. Edit menampilkan nilai sebelum dan sesudah. Nonaktifkan dan Hapus Data menampilkan Product No. yang terdampak. Setelah commit, daftar diambil ulang dengan pencarian, status, dan halaman yang sama. Blade halaman `master-cv/draft.blade.php`, redirect publikasi, flash untuk membuka ulang draft, serta handler dan CSS form navigasi lama dihapus. Endpoint draft kini mengirim data modal melalui JSON serta tetap memeriksa pemilik, kedaluwarsa, token konfirmasi, dan perubahan yang terjadi setelah pratinjau.
+
+Perubahan mencakup enum operasi CV, model dan query mapping, change set, layanan publikasi, controller, migration, Blade/CSS/JS Master CV, serta tes workflow, management, dan versioning.
+
+**Hasil 2026-12-08 — PASS.** Empat suite Master CV lulus dengan 57 tes dan 847 assertion dalam 19,012 detik pada SQL Server uji terisolasi melalui TLS. Cakupan meliputi filter, penutupan akibat koreksi, snapshot lama, soft delete aktif dan nonaktif, audit, rollback setelah kegagalan pencatatan event, idempotensi, konfirmasi ulang, dan impor ulang. Pint dan build Vite lulus. Chrome memverifikasi seluruh alur pada [preview port 8001](http://127.0.0.1:8001/master-cv), termasuk batal hapus dan simpan impor dengan peringatan formula, tanpa navigasi ke halaman draft. Port 8000 tetap memakai runtime aktif.
+
+## BF-08.16C — Ringkasan pratinjau Import Excel
+
+Modal Tinjau Data Import menampilkan nama file, ringkasan dan hasil validasi, serta detail peringatan dan kesalahan hingga 50 temuan per jenis. Tabel per produk dan file `resources/views/master-cv/preview-details.blade.php` dihapus bersama CSS status baris dan caption. Modal dibatasi hingga 620 px di desktop dan menyesuaikan lebar layar. Tampilan Sebelum dan Sesudah tetap tersedia pada konfirmasi Edit Data.
+
+Ringkasan draft impor dan respons modal tidak membawa baris pratinjau per produk. Data Excel yang sudah divalidasi tetap tersimpan di input staging. Layanan menghitung ringkasan dan mempertahankan ID mapping dalam token konfirmasi, lalu membentuk perubahan yang perlu ditulis saat commit. Kueri pencocokan CV tetap dipakai untuk menghitung perubahan dan menguji token. Lookup mapping nonaktif untuk tindakan manual hanya mengambil ID karena relasi CV dan versi tidak dibutuhkan untuk pemeriksaan tersebut. Konfirmasi Edit Data menyimpan satu CV sebelumnya untuk tampilan Sebelum dan Sesudah.
+
+**Hasil 2026-12-08 — PASS.** Empat suite Master CV lulus dengan 57 tes dan 862 assertion dalam 20,340 detik pada `Nora_ppc_BF08_Test`. Tes HTTP memverifikasi ringkasan tanpa tabel dan publikasi seluruh 2.000 baris staging. Pint dan build Vite lulus. Chrome memverifikasi data baru, CV berubah, tanpa perubahan, peringatan formula, kesalahan, modal pada layar 390 px, serta konfirmasi Edit Data. Preview [port 8001](http://127.0.0.1:8001/master-cv) sudah diperbarui. Skema database dan runtime port 8000 tidak diubah.
+
+## BF-08.16D — Paginasi Master CV
+
+Laravel menghitung total sesuai pencarian dan filter status, lalu mengambil maksimal 10 mapping untuk halaman yang ditampilkan. View paginasi Master CV memakai jendela nomor halaman bawaan Laravel dan gaya tombol Master Customer serta Kelola Pengguna. Ringkasan menampilkan rentang dan total data. Tautan halaman mempertahankan pencarian dan status. Pengajuan filter atau pencarian dari form mulai dari halaman pertama.
+
+Penyegaran daftar setelah publikasi memakai URL saat ini. Jika halaman tidak lagi tersedia setelah penghapusan, server mengembalikan halaman terakhir yang tersedia dengan filter yang sama. Fetch memperbarui URL tanpa navigasi. URL lama yang dimuat langsung dialihkan ke halaman yang tersedia.
+
+**Hasil 2026-12-08 — PASS.** Sembilan tes workflow dan 463 assertion lulus pada `Nora_ppc_BF08_Test`. Pint dan build Vite lulus. Chrome memverifikasi nomor halaman, Sebelumnya/Berikutnya, pencarian, filter, serta penyegaran setelah impor, edit, hapus, dan tambah pada data demo terisolasi. Preview [port 8001](http://127.0.0.1:8001/master-cv) sudah diperbarui. Tidak ada perubahan skema atau deployment ke port 8000.
+
+## BF-08.18–BF-08.20 — Finalisasi Master CV
+
+**Status 2026-12-09: READY FOR DEPLOYMENT untuk kandidat rilis. Cutover produksi masih HOLD.** Preflight read-only menunjukkan port 8000 masih berjalan dari checkout development sebagai `LENOVO`. Direktori `NoraPpc-Runtime-BF0813` tersedia di disk, tetapi pemeriksaan kepemilikan skrip akan menolak cutover dari kondisi listener saat ini. Persetujuan eksplisit tetap diperlukan untuk migration, grant, dan perubahan listener produksi ke `NoraPpcRuntime`.
+
+### Benchmark HTTP final
+
+XLSX sintetis diuji melalui endpoint HTTP dengan login, CSRF, dan SQL Server terisolasi `Nora_ppc_BF0820_Http`. Listener memakai `memory_limit=128M`. Peak MiB menunjukkan alokasi PHP. Full berubah mengubah 10% isi workbook. Partial mengunggah dan mengubah 10% set aktif. Tanpa perubahan hanya menampilkan ringkasan dan tombol Tutup.
+
+| Set | Skenario | Unggah + tinjau (ms / peak MiB / kueri) | Commit (ms / peak MiB / kueri) | Staging preview (byte) |
+| ---: | --- | ---: | ---: | ---: |
+| 2.000 | Full baru | 198,20 / 16 / 5 | 507,54 / 10 / 19 | 138.738 |
+| 2.000 | Full berubah | 223,15 / 16 / 5 | 280,07 / 8 / 11 | 138.548 |
+| 2.000 | Partial 200 | 56,60 / 14 / 4 | 72,25 / 6 / 10 | 13.942 |
+| 2.000 | Tanpa perubahan | 146,37 / 12 / 5 | — | 138.140 |
+| 20.000 | Full baru | 1.074,89 / 48 / 23 | 2.461,28 / 24 / 118 | 1.400.744 |
+| 20.000 | Full berubah | 1.220,26 / 48 / 23 | 2.079,93 / 32 / 39 | 1.398.755 |
+| 20.000 | Partial 2.000 | 228,58 / 34 / 5 | 2.004,50 / 16 / 21 | 134.748 |
+| 20.000 | Tanpa perubahan | 1.141,38 / 48 / 23 | — | 1.394.746 |
+
+Respons pratinjau berukuran 1.785–2.019 byte. Workbook sementara dilepas setelah parsing dan receipt commit tersisa 503–514 byte. Draft tanpa perubahan mengikuti masa berlaku 30 menit dan dipangkas pada unggahan selanjutnya. Daftar halaman kedua mengembalikan 10 mapping dengan empat kueri termasuk autentikasi dalam 77,37 ms. Pencocokan memakai batch 1.000 identifier. Publikasi membatasi batch sesuai batas parameter SQL Server. Daftar eager-load CV per halaman. Tidak ditemukan N+1 pada alur yang diukur. Hasil berlaku untuk workbook XLSX sintetis dua kolom hingga sekitar 317 KB.
+
+### Keamanan, cleanup, dan regresi
+
+Chrome memverifikasi Super Admin dan Admin dapat melakukan aksi tulis, Staff read-only dan menerima 403 pada POST langsung, draft pengguna lain mengembalikan 404, dan POST tanpa token dari klien tanpa metadata same-origin mengembalikan 419. Suite SQL dan HTTP mencakup expiry, konflik duplikat, stale preview, rollback, idempotensi, snapshot historis, koreksi Product No, soft delete, dan contention dua sesi SQL Server. Endpoint GET draft tetap tersedia untuk pemilik sebagai pembacaan ulang pratinjau atau receipt. Relasi historis dan lock publikasi tetap dipakai.
+
+Cleanup final menghapus kueri versi terkini saat pratinjau yang hanya mengisi metadata yang sudah tidak digunakan. Commit tetap mengambil versi terkini di dalam lock eksklusif. PHPUnit menemukan seluruh file tes tanpa bergantung pada folder Unit yang belum ada. Flag Master CV ditetapkan eksplisit untuk tes dan diaktifkan oleh suite workflow sesuai kebutuhan. Assertion katalog diperbarui untuk 22 migration.
+
+Regresi penuh pada `Nora_ppc_BF08_Test` lulus dengan **293 tes dan 12.827 assertion tanpa skip** dalam 40,661 detik. PHPUnit memakai limit **256 MiB** dengan peak alokasi **138 MiB**. Limit aplikasi tetap **128 MiB** dengan peak HTTP **48 MiB**. Pint, build Vite, dan sintaks PowerShell lulus.
+
+### Deployment lokal
+
+`Deploy-NoraPpc.ps1` menyediakan Stage, Smoke, Cutover, dan Rollback. Stage menyalin vendor dan build Vite lengkap ke release baru, memvalidasi aset serta menyalin `.env` runtime identik. Mode produksi meminta kredensial Windows interaktif di memori dan memeriksa identitas proses, Windows Authentication, TLS, dan izin SQL. Hanya storage yang writable bagi runtime. Cutover memerlukan persetujuan eksplisit, smoke di port berbeda, backup COPY_ONLY dengan CHECKSUM, dan verifikasi ulang PID sebelum pergantian. Rollback mengembalikan release dengan storage yang sama. Skrip tidak menjalankan migration atau grant.
+
+Rehearsal Stage, Smoke, backup checksum, Cutover, dan Rollback lulus di port 8019/8020 dengan dua direktori release dan SQL terisolasi. Rehearsal memakai identitas operator dalam mode `-Isolated`. Peluncuran Windows aktual sebagai `NoraPpcRuntime` belum diverifikasi. Auto-review menolak percobaan grant persisten pada clone, sehingga izin baru belum dapat diuji dengan principal terbatas. Diperlukan persetujuan untuk grant pada clone dan akses interaktif ke akun runtime. Rincian migration, izin, dan recovery ada di DATABASE.md.
+
+Fingerprint Users dan Customers cocok sebelum dan sesudah. Jumlah migration, Users, Customers, CvMappings, CvVersions, dan MasterCvs pada `Nora_ppc` tetap 21, 3, 2, 14, 9, dan 8. Tabel baru belum ada. Port 8000 tetap pada PID dan identitas yang sama. BF-09 belum dimulai.
+
+### Final deployment gate
+
+Windows menolak launcher lama dengan error 87 (The parameter is incorrect). Perintah PowerShell terenkode berisi 14.085 karakter, melampaui batas 1.024 karakter pada Windows CreateProcessWithLogonW. Launcher kini menggunakan runas /profile, prompt password native, dan satu file worker lokal sementara dengan perintah pendek. Worker menentukan direktori kerja secara eksplisit. File sementara dibersihkan setelah startup.
+
+Restricted smoke lulus pada port 8019 dengan release rehearsal yang sudah ada. Skrip memverifikasi pemilik proses PHP sebagai LAPTOP-OFNANSTD\NoraPpcRuntime, koneksi clone SQL melalui Windows Authentication dan TLS, serta HTTP 200 untuk /up, /login, dan aset Vite lokal. Candidate produksi NoraPpc-Runtime-BF0820 berhasil dibuat dengan .env identik dengan BF0813.
+
+Target lama port 8000 adalah proses PHP development PID 43084 milik LENOVO. Jalur cutover satu kali memvalidasi PID, identitas, executable, router dan bind yang disetujui. Skrip menguji fallback BF0813 sebelum menghentikan listener lama, mempertahankan storage runtime, dan menyiapkan rollback kode tanpa menulis ulang data historis.
+
+Migration dan grant produksi selesai setelah restricted smoke lulus dan backup pra-migration terverifikasi. Diagnostik worker mengonfirmasi Set-Location PowerShell ditolak pada jalur BF0813 di profil LENOVO sebelum PHP atau logging lama dapat berjalan. Worker kini menjalankan perpindahan direktori dan PHP melalui CMD native, mempertahankan ACL yang ada, serta mencatat exception startup. BF0813 dan BF0820 lulus smoke HTTP pada port 8019 sebelum backup cutover dan pergantian listener. Port 8000 kini memakai BF0820, PID 34528, dengan pemilik LAPTOP-OFNANSTD\NoraPpcRuntime. GET /up, /login, CSS dan JavaScript lokal memberi HTTP 200. Master CV tanpa sesi memberi HTTP 302 ke /login. Sebanyak 21 artefak cakupan Master CV cocok dengan development.
+
+Gate aplikasi pada tiga akun existing memberi izin lihat, kelola dan import kepada Super Admin dan Admin. Staff hanya mendapat izin lihat. Pemeriksaan Gate dilakukan dengan membaca akun existing. Tidak ada transaksi contoh pada database utama. Login HTTP publik dan pengalihan tamu diverifikasi di produksi. Pemeriksaan browser terautentikasi ketiga role menggunakan hasil rehearsal yang sudah lulus.
+
+Audit setelah cutover menemukan probe SQL lama dapat memberi exit code 0 setelah exception dari Laravel. Launcher sekarang menangani key konfigurasi opsional dan representasi integer PDO, serta mewajibkan marker sukses SQL sebelum memulai PHP. Probe SQL ketat serta smoke HTTP ulang lulus untuk BF0813 dan BF0820 sebagai NoraPpcRuntime di port 8019. Port 8000 tetap aktif dan port smoke dilepas.
+
+
+**BF-08 COMPLETED.** BF0820 aktif di port 8000. BF0813 terverifikasi sebagai fallback terhadap skema saat ini tanpa event penghapusan. Setelah event penghapusan dipublikasikan, ikuti batasan rollback pada DATABASE.md.

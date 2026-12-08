@@ -1533,7 +1533,7 @@ class CustomerManagementTest extends TestCase
         return getenv('NORA_BF08_SQL_TEST') === '1';
     }
 
-    private function testDatabaseName(): string
+    private function isolatedDatabaseName(): string
     {
         return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
     }
@@ -1551,7 +1551,7 @@ class CustomerManagementTest extends TestCase
         } else {
             config([
                 'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->testDatabaseName(),
+                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
                 'database.connections.sqlsrv.url' => null,
             ]);
 
@@ -1587,7 +1587,7 @@ class CustomerManagementTest extends TestCase
 
             $this->assertNotNull($target);
 
-            $this->assertSame($this->testDatabaseName(), $target->db);
+            $this->assertSame($this->isolatedDatabaseName(), $target->db);
             $this->assertSame('SQL2022', $target->instance);
             $this->assertSame(16, (int) $target->major);
             $this->assertSame(14333, (int) $target->port);
@@ -1609,7 +1609,7 @@ class CustomerManagementTest extends TestCase
         }
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 21 : 20),
+            ($this->usesCvBaseline() ? 22 : 20),
             DB::table('dbo.migrations')->count()
         );
 

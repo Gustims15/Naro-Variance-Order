@@ -888,3 +888,30 @@ Catalog comparisons verified 32 removed columns and 16 removed `Role` checks, an
 
 The preflight confirmed SQL Server 2022 on `SQL2022`, TCP 14333, trusted TLS, the 21-entry V1.1 history, empty business and queue tables, and no active application or queue sessions. The V1.2 migration ran as Batch 5 on `Nora_ppc`. Batches 1–4 retain their 3, 8, 7, and 3 original entries. The final catalog contains 21 physical tables, 18 business tables, 3 Laravel internal tables, 279 columns, 21 PKs, 28 FKs, 30 CHECK constraints, 61 indexes including 8 filtered unique indexes, and 22 migration records. All business and queue tables remain empty, and `DBCC CHECKDB` passed on the main database.
 
+## BF-08.20 — Kesiapan migration CvMappingDeletions
+
+Migration `2026_12_08_133253_add_cv_mapping_deletions` menambah `dbo.CvMappingDeletions` dengan delapan kolom. `MappingId` adalah PK clustered dan FK ke `dbo.CvMappings.Id`. `VersionId` adalah unique index nonclustered yang juga menjadi FK ke `dbo.CvVersions.Id`. Kedua FK aktif dan trusted dengan aksi referensial NO ACTION. Audit event memakai RegisterDate UTC dari layanan audit, RegisterUser aktor terverifikasi, dan RegisterPc jika tersedia. CHECK registration mewajibkan ketiga field Update bernilai NULL.
+
+Trigger append-only menolak update dan delete serta mensyaratkan versi MANUAL baru dengan lock publikasi yang dipegang transaksi. Event hanya dapat merujuk mapping terakhir yang sudah ditutup. Penghapusan mapping aktif menutup rentang pada versi yang sama. Penghapusan nonaktif menambahkan event tanpa mengubah batas rentang historis. Tidak ada backfill, rewrite mapping, atau perubahan binding snapshot.
+
+Izin tambahan minimal adalah `SELECT, INSERT` pada `dbo.CvMappingDeletions` untuk role database `NoraPpcRuntime`. Pertahankan izin CV granular yang sudah ada. Runtime tidak memerlukan UPDATE, DELETE, ALTER, CREATE TABLE, db_owner, atau akses tabel migrations. Auto-review menolak percobaan grant persisten pada clone. Katalog read-only mengonfirmasi belum ada grant baru pada role tersebut. Smoke SQL aktual sebagai identitas runtime masih merupakan gate produksi.
+
+### Rehearsal dan recovery
+
+- Backup COPY_ONLY dengan CHECKSUM dari baseline terisolasi lolos RESTORE VERIFYONLY dan dipulihkan dengan CHECKSUM ke `Nora_ppc_BF0820_Rehearsal`. Forward, rollback sebelum ada event, dan forward ulang mengubah jumlah migration dari 21 ke 22, kembali ke 21, lalu 22. Mapping dan versi baseline tetap sama.
+- Katalog final terisolasi berisi 24 tabel, 318 kolom, 36 FK, 68 indeks, 39 CHECK, 6 trigger, dan 22 migration. DBCC CHECKDB dan DBCC CHECKCONSTRAINTS tidak melaporkan masalah. Pada clone lain dengan event, rollback ditolak dengan 51104 dan perubahan audit ditolak dengan 51101. Isi event sebelum dan sesudah cocok.
+- Sebelum perubahan produksi yang disetujui, ambil backup COPY_ONLY dengan CHECKSUM, verifikasi dan restore ke nama database serta file baru, lalu jalankan pemeriksaan integritas. Gunakan backup cutover terverifikasi yang terpisah dari backup pra-migration.
+- Rollback skema hanya tersedia selama tabel event kosong. Setelah penghapusan dipublikasikan, gunakan perbaikan maju. Release lama dapat menampilkan mapping yang sudah ditutup sebagai nonaktif karena belum mengenali event penghapusan. Jika perlu rollback kode, hentikan akses Master CV sampai release kompatibel kembali. Jangan memulihkan backup di atas database utama sebagai langkah otomatis.
+- Pemeriksaan read-only pada `Nora_ppc` menunjukkan 21 migration, tanpa tabel baru, serta jumlah Users, Customers, CvMappings, CvVersions, dan MasterCvs yang sama dengan baseline. Migration, grant, dan cutover produksi menunggu persetujuan eksplisit.
+
+### Final deployment gate
+
+Restricted smoke lulus pada clone Nora_ppc_BF0820_Rehearsal dari proses Windows NoraPpcRuntime. SQL impersonation pada clone mengembalikan SELECT dan INSERT efektif pada dbo.CvMappingDeletions serta UPDATE, DELETE, ALTER schema, dan CREATE TABLE sebesar 0.
+
+Setelah gate lulus, backup pra-migration Nora_ppc menggunakan COPY_ONLY dan CHECKSUM serta lulus RESTORE VERIFYONLY WITH CHECKSUM. File tersedia di C:\SQL2022\Backup\Nora_ppc_BF0820_pre_migration_25f408991e6c4942955ca20536034554.bak. Migration 2026_12_08_133253_add_cv_mapping_deletions tercatat satu kali dan total migration menjadi 22.
+
+Grant tambahan produksi dibatasi ke SELECT dan INSERT pada dbo.CvMappingDeletions untuk NoraPpcRuntime. Izin efektif keduanya bernilai 1, dengan UPDATE, DELETE, dan ALTER pada tabel bernilai 0. Kedua FK aktif dan trusted, DBCC CHECKCONSTRAINTS lulus, dan tabel event memiliki 0 baris. Fingerprint dan jumlah baris sembilan tabel existing, termasuk mapping, versi, dan snapshot, cocok dengan baseline sebelum migration.
+
+Backup cutover C:\SQL2022\Backup\Nora_ppc_0d1e66250d3741d4817fa8c973cf440a.bak dibuat dengan COPY_ONLY dan CHECKSUM dan kembali lulus RESTORE VERIFYONLY WITH CHECKSUM setelah cutover. Backup pra-migration juga diverifikasi ulang. Pemeriksaan pascacutover mengonfirmasi fingerprint sembilan tabel existing masih cocok dan jumlah event penghapusan tetap 0. Pemeriksaan efektif principal runtime memastikan sysadmin, db_owner, CREATE TABLE, ALTER schema, UPDATE, dan DELETE bernilai 0.
+
+**BF-08 COMPLETED.** BF0813 dan BF0820 lulus koneksi database setelah cutover menggunakan Windows Authentication dan TLS dengan validasi sertifikat, dari proses NoraPpcRuntime pada port smoke yang sudah ada. Listener BF0820 pada port 8000 tetap aktif. Tidak ada migration, grant, atau data uji tambahan saat penyelesaian gate rollback.

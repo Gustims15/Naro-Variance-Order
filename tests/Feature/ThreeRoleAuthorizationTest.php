@@ -242,7 +242,7 @@ class ThreeRoleAuthorizationTest extends TestCase
     {
         if (getenv('NORA_BF08_SQL_TEST') === '1') {
             $connection = CvTestDatabase::configure();
-            $this->assertSame(21, DB::table('dbo.migrations')->count());
+            $this->assertSame(22, DB::table('dbo.migrations')->count());
             $connection->beginTransaction();
             $this->transactionStarted = true;
 

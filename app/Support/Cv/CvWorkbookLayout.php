@@ -25,7 +25,7 @@ final class CvWorkbookLayout
             $reader = IOFactory::createReader($format);
             $sheets = $reader->listWorksheetNames($path);
             if ($sheets === [] || count($sheets) > 32) {
-                throw ValidationException::withMessages(['file' => 'Workbook harus memuat 1 sampai 32 worksheet.']);
+                throw ValidationException::withMessages(['file' => 'Gunakan file Excel dengan 1 sampai 32 worksheet. Pindahkan data yang diperlukan ke file baru jika jumlahnya melebihi batas.']);
             }
 
             $reader->setReadDataOnly(true)->setReadFilter(new class implements IReadFilter
@@ -37,7 +37,7 @@ final class CvWorkbookLayout
             });
             $book = $reader->load($path);
         } catch (SpreadsheetException) {
-            throw ValidationException::withMessages(['file' => 'Workbook XLSX atau XLS tidak dapat dibaca.']);
+            throw ValidationException::withMessages(['file' => 'File Excel tidak dapat dibaca. Buka dan simpan ulang sebagai XLSX atau XLS, lalu unggah kembali.']);
         }
 
         $candidates = [];
@@ -90,14 +90,14 @@ final class CvWorkbookLayout
     {
         $archive = new ZipArchive;
         if ($archive->open($path, ZipArchive::RDONLY) !== true) {
-            throw ValidationException::withMessages(['file' => 'Arsip XLSX tidak dapat dibuka.']);
+            throw ValidationException::withMessages(['file' => 'Arsip XLSX tidak dapat dibuka. Simpan ulang file dari Excel lalu unggah kembali.']);
         }
         try {
             $bytes = 0;
             for ($index = 0; $index < $archive->numFiles; $index++) {
                 $entry = $archive->statIndex($index);
                 if ($entry === false || ($bytes += $entry['size']) > 24 * 1024 * 1024) {
-                    throw ValidationException::withMessages(['file' => 'Ukuran XLSX setelah ekstraksi melebihi 24 MiB.']);
+                    throw ValidationException::withMessages(['file' => 'Ukuran XLSX setelah diekstrak melebihi 24 MiB atau isinya tidak dapat dibaca. Salin data yang diperlukan ke file baru lalu unggah kembali.']);
                 }
             }
         } finally {

@@ -67,7 +67,7 @@ class CarModelManagementTest extends TestCase
         );
 
         $this->assertSame(
-            $this->testDatabaseName(),
+            $this->isolatedDatabaseName(),
             $target->db
         );
 
@@ -3497,7 +3497,7 @@ class CarModelManagementTest extends TestCase
         return getenv('NORA_BF08_SQL_TEST') === '1';
     }
 
-    private function testDatabaseName(): string
+    private function isolatedDatabaseName(): string
     {
         return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
     }
@@ -3515,7 +3515,7 @@ class CarModelManagementTest extends TestCase
         } else {
             config([
                 'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->testDatabaseName(),
+                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
                 'database.connections.sqlsrv.url' => null,
             ]);
 
@@ -3553,7 +3553,7 @@ class CarModelManagementTest extends TestCase
             $this->assertNotNull($target);
 
             $this->assertSame(
-                $this->testDatabaseName(),
+                $this->isolatedDatabaseName(),
                 $target->db
             );
 
@@ -3602,12 +3602,12 @@ class CarModelManagementTest extends TestCase
         );
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 23 : 21),
+            ($this->usesCvBaseline() ? 24 : 21),
             (int) $structure->total
         );
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 21 : 20),
+            ($this->usesCvBaseline() ? 22 : 20),
             DB::table('dbo.migrations')->count()
         );
 

@@ -5,8 +5,6 @@ namespace App\Http\Controllers;
 use App\Enums\CvOperation;
 use App\Enums\Permission;
 use App\Models\CvMapping;
-use App\Models\CvVersion;
-use App\Models\MasterCv;
 use App\Models\User;
 use App\Support\Cv\CvChangeSet;
 use App\Support\Cv\CvPreview;
@@ -16,7 +14,7 @@ use App\Support\Cv\CvWorkbookReader;
 use App\Support\Cv\CvWorkflowStage;
 use App\Support\Cv\MasterCvManagement;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -30,6 +28,8 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 
 class MasterCvController extends Controller
 {
+    private const int MAPPINGS_PER_PAGE = 10;
+
     public function __construct(
         private readonly MasterCvManagement $management,
         private readonly CvWorkbookReader $reader,
@@ -37,12 +37,16 @@ class MasterCvController extends Controller
         private readonly CvWorkflowStage $staging,
     ) {}
 
-    public function index(Request $request): View
+    public function index(Request $request): View|JsonResponse|RedirectResponse
     {
         Gate::authorize(Permission::ViewMasterCv->value);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['active', 'inactive', 'all'])],
+        ], [
+            'search.string' => 'Masukkan kata pencarian dalam bentuk teks.',
+            'search.max' => 'Batasi kata pencarian hingga 100 karakter.',
+            'status.in' => 'Pilih status Aktif, Nonaktif, atau Semua.',
         ]);
         $search = trim($filters['search'] ?? '');
         $status = $filters['status'] ?? 'active';
@@ -51,8 +55,8 @@ class MasterCvController extends Controller
         $canImport = $this->writesEnabled() && $request->user()->can(Permission::ImportCv->value);
         $uploadLimit = min(8 * 1024 * 1024, UploadedFile::getMaxFilesize());
 
-        $mappings = new LengthAwarePaginator([], 0, 15);
-        $totals = null;
+        $mappings = null;
+        $pageUrl = null;
         if ($available) {
             $query = $this->currentMappings($status);
             if ($search !== '') {
@@ -61,45 +65,54 @@ class MasterCvController extends Controller
                     ->where('dbo.CvMappings.ProductNo', 'like', $pattern)
                     ->orWhereHas('masterCv', fn (Builder $cv): Builder => $cv->where('CvCode', 'like', $pattern)));
             }
-            $mappings = $query->orderBy('dbo.CvMappings.ProductNo')->paginate(15)->withQueryString();
-            $totals = [
-                'active' => CvMapping::query()->whereNull('ToVersionId')->count(),
-                'codes' => MasterCv::query()->count(),
-            ];
+            $total = $query->toBase()->getCountForPagination();
+            $requestedPage = LengthAwarePaginator::resolveCurrentPage();
+            $lastPage = max(1, (int) ceil($total / self::MAPPINGS_PER_PAGE));
+            $page = min($requestedPage, $lastPage);
+            $mappings = $query->orderBy('dbo.CvMappings.ProductNo')
+                ->paginate(self::MAPPINGS_PER_PAGE, page: $page, total: $total)
+                ->appends($request->only(['search', 'status']));
+            if ($page !== $requestedPage) {
+                $pageUrl = $mappings->url($page);
+            }
         }
 
-        return view('master-cv.index', compact('mappings', 'totals', 'search', 'status', 'available', 'canManage', 'canImport', 'uploadLimit'));
+        $data = compact('mappings', 'search', 'status', 'available', 'canManage', 'canImport', 'uploadLimit');
+        if ($request->expectsJson()) {
+            return response()->json([
+                'html' => view('master-cv.listing', $data)->render(),
+                'page_url' => $pageUrl,
+            ])->header('Cache-Control', 'no-store');
+        }
+        if ($pageUrl !== null) {
+            return redirect()->to($pageUrl);
+        }
+
+        return view('master-cv.index', $data);
     }
 
-    public function history(Request $request, string $mapping): View
-    {
-        Gate::authorize(Permission::ViewMasterCv->value);
-        abort_unless($this->readEnabled(), 404);
-        $product = CvMapping::query()->findOrFail($mapping)->ProductNo;
-        $history = $this->management->historyPage($request->user(), $product);
-
-        return view('master-cv.history', compact('product', 'history'));
-    }
-
-    public function versions(): View
-    {
-        Gate::authorize(Permission::ViewMasterCv->value);
-        abort_unless($this->readEnabled(), 404);
-        $versions = CvVersion::query()->orderByDesc('VersionNumber')->paginate(15);
-
-        return view('master-cv.versions', compact('versions'));
-    }
-
-    public function manual(Request $request): RedirectResponse
+    public function manual(Request $request): JsonResponse
     {
         Gate::authorize(Permission::ManageMasterCv->value);
         abort_unless($this->writesEnabled(), 404);
-        $input = $request->validateWithBag('manualCv', [
-            'operation' => ['required', Rule::in(['create', 'update', 'reactivate', 'CORRECTION', 'DEACTIVATION'])],
-            'product_no' => ['required_if:operation,create', 'nullable', 'string', 'max:512'],
+        $input = $request->validate([
+            'operation' => ['required', Rule::in(['create', 'update', 'reactivate', 'DEACTIVATION', 'delete'])],
+            'product_no' => ['required_if:operation,create,update', 'nullable', 'string', 'max:512'],
             'mapping_id' => ['required_unless:operation,create', 'nullable', 'integer', 'min:1', 'max:2147483647'],
-            'cv' => ['required_unless:operation,DEACTIVATION', 'nullable', 'string', 'max:256'],
-            'reason' => ['required_if:operation,CORRECTION,DEACTIVATION', 'nullable', 'string', 'max:500'],
+            'cv' => ['required_if:operation,create,update,reactivate', 'nullable', 'string', 'max:256'],
+        ], [
+            'operation.required' => 'Pilih tindakan untuk mapping CV.',
+            'operation.in' => 'Pilih tindakan yang tersedia untuk mapping CV.',
+            'product_no.required_if' => 'Isi Product No.',
+            'product_no.string' => 'Masukkan Product No dalam bentuk teks.',
+            'product_no.max' => 'Perpendek Product No hingga 512 karakter sebelum validasi identifier.',
+            'mapping_id.required_unless' => 'Pilih mapping CV yang ingin diubah.',
+            'mapping_id.integer' => 'Pilih ulang mapping CV dari daftar.',
+            'mapping_id.min' => 'Pilih ulang mapping CV dari daftar.',
+            'mapping_id.max' => 'Pilih ulang mapping CV dari daftar.',
+            'cv.required_if' => 'Isi kode CV untuk tindakan ini.',
+            'cv.string' => 'Masukkan kode CV dalam bentuk teks.',
+            'cv.max' => 'Perpendek kode CV hingga 256 karakter sebelum validasi identifier.',
         ]);
 
         $operation = CvOperation::from($input['operation']);
@@ -107,59 +120,73 @@ class MasterCvController extends Controller
             ? $input['product_no']
             : CvMapping::query()->findOrFail($input['mapping_id'])->ProductNo;
         try {
-            $changeSet = CvChangeSet::manual(
-                $operation,
-                $product,
-                $operation === CvOperation::Deactivation ? null : $input['cv'],
-                $input['reason'] ?? null,
-            );
+            $changeSet = match ($operation) {
+                CvOperation::Update => CvChangeSet::edit((int) $input['mapping_id'], $product, $input['product_no'], $input['cv']),
+                CvOperation::Deactivation => CvChangeSet::manual(
+                    $operation,
+                    $product,
+                    null,
+                    reason: 'Penonaktifan mapping melalui Master CV.',
+                    expectedMappingId: (int) $input['mapping_id'],
+                ),
+                CvOperation::Delete => CvChangeSet::manual($operation, $product, null, expectedMappingId: (int) $input['mapping_id']),
+                CvOperation::Reactivate => CvChangeSet::manual($operation, $product, $input['cv'], expectedMappingId: (int) $input['mapping_id']),
+                default => CvChangeSet::manual($operation, $product, $input['cv']),
+            };
         } catch (InvalidArgumentException $exception) {
-            throw ValidationException::withMessages(['cv' => $exception->getMessage()])->errorBag('manualCv');
+            throw ValidationException::withMessages(['cv' => $exception->getMessage()]);
         }
 
         $actor = $request->user();
         $preview = $this->management->preview($actor, $changeSet);
-        $id = $this->staging->create((int) $actor->Id, ['kind' => 'manual'] + $this->prepared($changeSet, $preview));
+        $state = ['kind' => 'manual'] + $this->prepared($changeSet, $preview);
+        $id = $this->staging->create((int) $actor->Id, $state);
 
-        return redirect()->route('master-cv.draft', $id);
+        return $this->reviewResponse($id, $state);
     }
 
-    public function upload(Request $request): RedirectResponse
+    public function upload(Request $request): JsonResponse
     {
         Gate::authorize(Permission::ImportCv->value);
         abort_unless($this->writesEnabled(), 404);
-        $input = $request->validateWithBag('importCv', [
+        $input = $request->validate([
             'file' => ['required', File::types(['xlsx', 'xls'])->max(8192), 'extensions:xlsx,xls'],
+        ], [
+            'file.required' => 'Pilih file Excel yang akan diimpor.',
+            'file.file' => 'Pilih file Excel yang dapat dibuka, lalu unggah ulang.',
+            'file.uploaded' => 'File gagal diunggah. Periksa batas ukuran unggahan lalu coba lagi.',
+            'file.mimes' => 'Simpan file dalam format XLSX atau XLS lalu unggah ulang.',
+            'file.extensions' => 'Pilih file dengan ekstensi .xlsx atau .xls.',
+            'file.max' => 'Pilih file Excel dengan ukuran paling besar 8 MiB.',
         ]);
         $file = $input['file'];
         $filename = basename(str_replace('\\', '/', $file->getClientOriginalName()));
         if ($filename === '' || strlen($filename) > 255 || ! mb_check_encoding($filename, 'UTF-8')
             || preg_match('/\p{Cc}/u', $filename) !== 0) {
-            throw ValidationException::withMessages(['file' => 'Nama file tidak valid.'])->errorBag('importCv');
+            throw ValidationException::withMessages(['file' => 'Nama file tidak valid. Gunakan nama yang lebih pendek tanpa karakter kontrol lalu unggah ulang.']);
         }
 
-        try {
-            $layout = $this->layout->identify($file->getPathname());
-        } catch (ValidationException $exception) {
-            throw $exception->errorBag('importCv');
-        }
+        $layout = $this->layout->identify($file->getPathname());
 
         $actor = $request->user();
         $this->staging->prune();
-        $id = $this->staging->create((int) $actor->Id, [
+        $state = [
             'kind' => 'import', 'step' => 'layout', 'filename' => $filename, 'layout' => $layout,
-        ], $file);
+        ];
+        $id = $this->staging->create((int) $actor->Id, $state, $file);
 
         if (count($layout['candidates']) === 1) {
-            $this->staging->access($id, (int) $actor->Id, function (array &$state) use ($id, $actor, $layout): void {
+            $state = $this->staging->access($id, (int) $actor->Id, function (array &$state) use ($id, $actor, $layout): array {
                 $this->prepareWorkbook($state, $id, $actor, $layout['candidates'][0]);
+
+                return $state;
             });
         }
 
-        return redirect()->route('master-cv.draft', $id);
+        return $this->reviewResponse($id, $state);
     }
 
-    public function selectLayout(Request $request, string $draft): RedirectResponse
+    public function selectLayout(Request $request, string $draft): JsonResponse
     {
         Gate::authorize(Permission::ImportCv->value);
         abort_unless($this->writesEnabled(), 404);
@@ -168,58 +195,78 @@ class MasterCvController extends Controller
             'header_row' => ['required', 'integer', 'min:1', 'max:1048575'],
             'product_column' => ['required', 'regex:/^[a-z]{1,3}$/i'],
             'cv_column' => ['required', 'regex:/^[a-z]{1,3}$/i'],
+        ], [
+            'worksheet.required' => 'Pilih worksheet yang berisi data mapping CV.',
+            'worksheet.string' => 'Pilih worksheet dari daftar yang tersedia.',
+            'worksheet.max' => 'Pilih worksheet dari daftar yang tersedia.',
+            'header_row.required' => 'Isi nomor baris judul kolom.',
+            'header_row.integer' => 'Isi nomor baris judul dengan angka bulat.',
+            'header_row.min' => 'Isi nomor baris judul antara 1 dan 1048575.',
+            'header_row.max' => 'Isi nomor baris judul antara 1 dan 1048575.',
+            'product_column.required' => 'Isi huruf kolom Product No.',
+            'product_column.regex' => 'Isi kolom Product No dengan huruf Excel seperti A atau AB.',
+            'cv_column.required' => 'Isi huruf kolom CV.',
+            'cv_column.regex' => 'Isi kolom CV dengan huruf Excel seperti B atau AC.',
         ]);
         $actor = $request->user();
-        $this->staging->access($draft, (int) $actor->Id, function (array &$state) use ($actor, $draft, $input): void {
-            abort_unless($state['step'] === 'layout' && $state['kind'] === 'import', 409);
+        $state = $this->staging->access($draft, (int) $actor->Id, function (array &$state) use ($actor, $draft, $input): array {
+            abort_unless($state['kind'] === 'import', 409);
+            if ($state['step'] !== 'layout') {
+                return $state;
+            }
             if (! in_array($input['worksheet'], $state['layout']['sheets'], true)) {
-                throw ValidationException::withMessages(['worksheet' => 'Worksheet tidak tersedia dalam workbook.']);
+                throw ValidationException::withMessages(['worksheet' => 'Worksheet tidak ditemukan. Pilih worksheet yang tersedia di file Excel.']);
             }
             $this->prepareWorkbook($state, $draft, $actor, $input);
+
+            return $state;
         });
 
-        return redirect()->route('master-cv.draft', $draft);
+        return $this->reviewResponse($draft, $state);
     }
 
-    public function draft(Request $request, string $draft): View
+    public function draft(Request $request, string $draft): JsonResponse
     {
         Gate::authorize(Permission::ViewMasterCv->value);
         abort_unless($this->writesEnabled(), 404);
         $state = $this->staging->access($draft, (int) $request->user()->Id, function (array $state): array {
             $this->authorizeStage($state);
-            unset($state['input']);
 
             return $state;
         });
 
-        return view('master-cv.draft', compact('draft', 'state'));
+        return $this->reviewResponse($draft, $state);
     }
 
-    public function commit(Request $request, string $draft): RedirectResponse
+    public function commit(Request $request, string $draft): JsonResponse
     {
         Gate::authorize(Permission::ViewMasterCv->value);
         abort_unless($this->writesEnabled(), 404);
         $input = $request->validate([
             'confirmation' => ['required', 'regex:/^[0-9a-f]{64}$/'],
             'acknowledge' => ['sometimes', 'accepted'],
+        ], [
+            'confirmation.required' => 'Buka kembali pratinjau lalu konfirmasi perubahan.',
+            'confirmation.regex' => 'Konfirmasi tidak valid. Buka kembali pratinjau lalu konfirmasi perubahan.',
+            'acknowledge.accepted' => 'Centang kotak setelah meninjau peringatan untuk melanjutkan.',
         ]);
         $actor = $request->user();
 
-        return $this->staging->access($draft, (int) $actor->Id, function (array &$state) use ($draft, $actor, $input): RedirectResponse {
+        return $this->staging->access($draft, (int) $actor->Id, function (array &$state) use ($draft, $actor, $input): JsonResponse {
             $this->authorizeStage($state);
             if ($state['step'] === 'committed') {
-                return redirect()->route('master-cv.draft', $draft);
+                return $this->reviewResponse($draft, $state);
             }
 
             abort_unless($state['step'] === 'preview', 409);
             if (! hash_equals($state['preview']['confirmation'], $input['confirmation'])) {
-                return redirect()->route('master-cv.draft', $draft)->with('status', 'Preview berubah. Tinjau sebelum mengonfirmasi kembali.');
+                return $this->reviewResponse($draft, $state, 'Pratinjau berubah. Tinjau data dan konfirmasi kembali.');
             }
             if ($state['preview']['error_count'] > 0) {
-                throw ValidationException::withMessages(['confirmation' => 'Perbaiki kesalahan sebelum menyimpan.']);
+                throw ValidationException::withMessages(['confirmation' => 'Perbaiki semua kesalahan pada pratinjau sebelum menyimpan perubahan.']);
             }
             if ($state['preview']['warning_count'] > 0 && ! isset($input['acknowledge'])) {
-                throw ValidationException::withMessages(['acknowledge' => 'Konfirmasi warning diperlukan.']);
+                throw ValidationException::withMessages(['acknowledge' => 'Tinjau peringatan lalu centang kotak konfirmasi untuk melanjutkan.']);
             }
 
             $changeSet = $this->restoreInput($state['input']);
@@ -228,15 +275,29 @@ class MasterCvController extends Controller
             } catch (CvPreviewChanged $stale) {
                 $state['preview'] = $this->summarize($stale->preview);
 
-                return redirect()->route('master-cv.draft', $draft)->with('status', 'Mapping berubah sejak preview. Tinjau dan konfirmasi ulang.');
+                return $this->reviewResponse($draft, $state, 'Mapping berubah sejak ditinjau. Periksa hasil terbaru dan konfirmasi kembali.');
             }
 
             $state['step'] = 'committed';
             $state['version'] = $version?->VersionNumber;
             unset($state['input']);
 
-            return redirect()->route('master-cv.draft', $draft);
+            return $this->reviewResponse($draft, $state);
         });
+    }
+
+    /** @param array<string, mixed> $state */
+    private function reviewResponse(string $draft, array $state, ?string $notice = null): JsonResponse
+    {
+        $body = ['draft' => $draft, 'step' => $state['step'], 'kind' => $state['kind']];
+        if ($state['step'] === 'committed') {
+            $body['message'] = $state['version'] === null ? 'Mapping sudah sesuai.' : 'Data Master CV berhasil disimpan.';
+        } else {
+            $view = $state['kind'] === 'import' ? 'master-cv.import-review' : 'master-cv.manual-review';
+            $body['html'] = view($view, compact('draft', 'state', 'notice'))->render();
+        }
+
+        return response()->json($body, $notice === null ? 200 : 409)->header('Cache-Control', 'no-store');
     }
 
     /** @return Builder<CvMapping> */
@@ -247,17 +308,10 @@ class MasterCvController extends Controller
             return $query->whereNull('ToVersionId');
         }
 
-        $query->select('dbo.CvMappings.*')
-            ->join('dbo.CvVersions as from_version', 'from_version.Id', '=', 'dbo.CvMappings.FromVersionId')
-            ->whereNotExists(function (QueryBuilder $newer): void {
-                $newer->selectRaw('1')
-                    ->from('dbo.CvMappings as candidate')
-                    ->join('dbo.CvVersions as candidate_version', 'candidate_version.Id', '=', 'candidate.FromVersionId')
-                    ->whereColumn('candidate.ProductNo', 'dbo.CvMappings.ProductNo')
-                    ->whereColumn('candidate_version.VersionNumber', '>', 'from_version.VersionNumber');
-            });
-
-        return $status === 'inactive' ? $query->whereNotNull('dbo.CvMappings.ToVersionId') : $query;
+        return $status === 'inactive'
+            ? $query->explicitlyInactive()
+            : $query->where(fn (Builder $visible): Builder => $visible->whereNull('ToVersionId')
+                ->orWhere(fn (Builder $inactive): Builder => $inactive->explicitlyInactive()));
     }
 
     /**
@@ -297,12 +351,11 @@ class MasterCvController extends Controller
     private function summarize(CvPreview $preview): array
     {
         return [
-            'version' => $preview->versionNumber,
             'input_rows' => $preview->inputRows,
             'products' => $preview->inputProducts,
             'duplicates' => $preview->duplicates,
             'counts' => $preview->counts,
-            'rows' => array_slice($preview->rows, 0, 50),
+            ...($preview->previousCv === null ? [] : ['previous_cv' => $preview->previousCv]),
             'warnings' => array_slice($preview->warnings, 0, 50),
             'errors' => array_slice($preview->errors, 0, 50),
             'warning_count' => count($preview->warnings),
@@ -315,10 +368,13 @@ class MasterCvController extends Controller
     private function restoreInput(array $input): CvChangeSet
     {
         $operation = CvOperation::from($input['operation']);
+        if ($operation === CvOperation::ProductCorrection) {
+            return CvChangeSet::correctProduct($input['expectedMappingId'], $input['rows'][0]['productNo'], $input['rows'][1]['productNo'], $input['rows'][1]['cvCode'], $input['reason']);
+        }
 
         return $operation === CvOperation::Import
             ? CvChangeSet::workbook($input['rows'], $input['inputRows'], $input['duplicates'], $input['warnings'], $input['errors'], $input['originalFileName'], $input['fileHash'])
-            : CvChangeSet::manual($operation, $input['rows'][0]['productNo'], $input['rows'][0]['cvCode'], $input['reason']);
+            : CvChangeSet::manual($operation, $input['rows'][0]['productNo'], $input['rows'][0]['cvCode'], $input['reason'], $input['expectedMappingId'] ?? null);
     }
 
     /** @param array<string, mixed> $state */

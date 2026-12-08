@@ -48,7 +48,7 @@ class MasterCvManagementTest extends TestCase
         }
 
         $this->connection = CvTestDatabase::configure();
-        $this->assertSame(21, $this->connection->table('dbo.migrations')->count());
+        $this->assertSame(22, $this->connection->table('dbo.migrations')->count());
         $this->assertSame(0, CvVersion::query()->count());
         $this->connection->beginTransaction();
         $this->transactionStarted = true;
@@ -75,7 +75,7 @@ class MasterCvManagementTest extends TestCase
             ["00\u{00E9}", 'Alpha'], ["00e\u{0301}", 'alpha'], ["00\u{1F600}", "\u{00C9}"],
         ]);
         $preview = $this->service->preview($admin, $first);
-        $this->assertNull($preview->versionNumber);
+        $this->assertSame(0, CvVersion::query()->count());
         $this->assertSame(7, $preview->inputRows);
         $this->assertSame(6, $preview->inputProducts);
         $this->assertSame(1, $preview->duplicates);
@@ -162,13 +162,16 @@ class MasterCvManagementTest extends TestCase
         $this->publish($admin, CvChangeSet::manual(CvOperation::Create, '01', 'A'));
         $planned = $this->workbook([['01', 'B']]);
         $preview = $this->service->preview($admin, $planned);
+        $this->assertSame([], $preview->changes);
+        $this->assertNull($preview->previousCv);
         $this->publish($admin, CvChangeSet::manual(CvOperation::Update, '01', 'C'));
         try {
             $this->service->commit($admin, $planned, $preview->confirmation);
             $this->fail('A stale preview was committed.');
         } catch (CvPreviewChanged $stale) {
-            $this->assertSame(2, $stale->preview->versionNumber);
-            $this->assertSame('C', $stale->preview->rows[0]['currentCvCode']);
+            $this->assertNotSame($preview->confirmation, $stale->preview->confirmation);
+            $this->assertSame(1, $stale->preview->counts['changed']);
+            $this->assertSame('C', $this->service->mappingAtVersion($admin, '01', 2)->masterCv->CvCode);
             $this->assertSame(2, CvVersion::query()->count());
         }
         $this->publish($admin, CvChangeSet::manual(CvOperation::Create, 'unrelated', 'A'));
@@ -211,7 +214,7 @@ class MasterCvManagementTest extends TestCase
     {
         $admin = $this->actor(UserRole::Admin);
         $this->publish($admin, CvChangeSet::manual(CvOperation::Create, '01', 'A'));
-        $change = CvChangeSet::manual(CvOperation::Update, '01', 'B');
+        $change = CvChangeSet::correctProduct(CvMapping::query()->sole()->Id, '01', '02', 'B', 'Perbaiki nomor produk');
         $preview = $this->service->preview($admin, $change);
         $armed = true;
         $this->connection->listen(function (QueryExecuted $event) use (&$armed): void {
@@ -233,6 +236,8 @@ class MasterCvManagementTest extends TestCase
         $this->assertNull(CvMapping::query()->sole()->ToVersionId);
         $this->assertNull(CvMapping::query()->sole()->UpdateUser);
         $this->assertSame(2, $this->service->commit($admin, $change, $preview->confirmation)->VersionNumber);
+        $this->assertNull($this->service->mappingAtVersion($admin, '01', 2));
+        $this->assertSame('B', $this->service->mappingAtVersion($admin, '02', 2)->masterCv->CvCode);
     }
 
     #[DataProvider('volumes')]

@@ -299,7 +299,7 @@ class NativeAuthenticationTest extends TestCase
         return getenv('NORA_BF08_SQL_TEST') === '1';
     }
 
-    private function testDatabaseName(): string
+    private function isolatedDatabaseName(): string
     {
         return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
     }
@@ -315,7 +315,7 @@ class NativeAuthenticationTest extends TestCase
         } else {
             config([
                 'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->testDatabaseName(),
+                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
                 'database.connections.sqlsrv.url' => null,
             ]);
             DB::purge('sqlsrv');
@@ -328,14 +328,14 @@ class NativeAuthenticationTest extends TestCase
                     encrypt_option AS [tls], local_tcp_port AS [port]
                 FROM sys.dm_exec_connections WHERE session_id = @@SPID
                 SQL, [], false);
-            $this->assertSame($this->testDatabaseName(), $result->db);
+            $this->assertSame($this->isolatedDatabaseName(), $result->db);
             $this->assertSame('SQL2022', $result->instance);
             $this->assertSame(16, (int) $result->major);
             $this->assertSame(14333, (int) $result->port);
             $this->assertSame('TRUE', trim($result->tls));
             $this->assertSame('no', $connection->getConfig('trust_server_certificate'));
         }
-        $this->assertSame($this->usesCvBaseline() ? 21 : 20, DB::table('dbo.migrations')->count());
+        $this->assertSame($this->usesCvBaseline() ? 22 : 20, DB::table('dbo.migrations')->count());
 
         DB::beginTransaction();
         $this->transactionStarted = true;

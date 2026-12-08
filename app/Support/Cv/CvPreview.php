@@ -5,17 +5,17 @@ namespace App\Support\Cv;
 final readonly class CvPreview
 {
     /**
-     * @param  list<CvPlanRow>  $rows
+     * @param  list<array{productNo: string, cvCode: ?string, mappingId: ?int}>  $changes
      * @param  array{new: int, changed: int, unchanged: int, deactivated: int}  $counts
      * @param  list<CvIssue>  $warnings
      * @param  list<CvIssue>  $errors
      */
     public function __construct(
-        public ?int $versionNumber,
         public int $inputRows,
         public int $inputProducts,
         public int $duplicates,
-        public array $rows,
+        public ?string $previousCv,
+        public array $changes,
         public array $counts,
         public array $warnings,
         public array $errors,

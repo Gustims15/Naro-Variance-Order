@@ -217,7 +217,7 @@ class EloquentModelFoundationTest extends TestCase
         }
 
         $connection = CvTestDatabase::configure();
-        $this->assertSame(21, DB::table('dbo.migrations')->count());
+        $this->assertSame(22, DB::table('dbo.migrations')->count());
         $connection->beginTransaction();
         try {
             CvVersionLock::acquire($connection, exclusive: true);

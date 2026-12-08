@@ -51,9 +51,6 @@ Route::middleware([
 
     Route::prefix('master-cv')->name('master-cv.')->can(Permission::ViewMasterCv->value)->group(function (): void {
         Route::get('/', [MasterCvController::class, 'index'])->name('index');
-        Route::get('/versions', [MasterCvController::class, 'versions'])->name('versions');
-        Route::get('/history/{mapping}', [MasterCvController::class, 'history'])->whereNumber('mapping')->name('history');
-
         Route::post('/manual', [MasterCvController::class, 'manual'])->can(Permission::ManageMasterCv->value)->name('manual');
         Route::post('/uploads', [MasterCvController::class, 'upload'])->can(Permission::ImportCv->value)->middleware('throttle:8,1')->name('upload');
         Route::post('/drafts/{draft}/layout', [MasterCvController::class, 'selectLayout'])->whereUuid('draft')->can(Permission::ImportCv->value)->name('layout');

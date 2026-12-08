@@ -22,6 +22,7 @@ final readonly class CvChangeSet
         public ?string $originalFileName = null,
         public ?string $fileHash = null,
         public ?string $reason = null,
+        public ?int $expectedMappingId = null,
     ) {}
 
     /**
@@ -56,14 +57,18 @@ final readonly class CvChangeSet
         return new self(CvOperation::Import, $rows, $inputRows, $duplicates, $warnings, $errors, $originalFileName, $fileHash);
     }
 
-    public static function manual(CvOperation $operation, string $productNo, ?string $cvCode, ?string $reason = null): self
+    public static function manual(CvOperation $operation, string $productNo, ?string $cvCode, ?string $reason = null, ?int $expectedMappingId = null): self
     {
-        if ($operation === CvOperation::Import) {
-            throw new InvalidArgumentException('Use the workbook reader for a CV import.');
+        if (in_array($operation, [CvOperation::Import, CvOperation::ProductCorrection], true)) {
+            throw new InvalidArgumentException('Pilih proses yang sesuai untuk tindakan ini.');
         }
 
-        if ($operation === CvOperation::Deactivation ? $cvCode !== null : $cvCode === null) {
-            throw new InvalidArgumentException('A CV code is required for a mapping and must be omitted for deactivation.');
+        $closesMapping = in_array($operation, [CvOperation::Deactivation, CvOperation::Delete], true);
+        if ($closesMapping ? $cvCode !== null : $cvCode === null) {
+            throw new InvalidArgumentException('Isi kode CV untuk mapping, atau kosongkan kode CV saat menonaktifkan mapping.');
+        }
+        if ($operation === CvOperation::Delete && $expectedMappingId === null) {
+            throw new InvalidArgumentException('Pilih mapping yang ingin dihapus.');
         }
 
         return new self(
@@ -72,6 +77,37 @@ final readonly class CvChangeSet
             1,
             0,
             reason: self::validateReason($reason, in_array($operation, [CvOperation::Deactivation, CvOperation::Correction], true)),
+            expectedMappingId: $expectedMappingId,
+        );
+    }
+
+    public static function edit(int $mappingId, string $oldProduct, string $product, string $cvCode): self
+    {
+        $product = CvIdentifier::productNo($product);
+
+        return $product === $oldProduct
+            ? self::manual(CvOperation::Update, $product, $cvCode, expectedMappingId: $mappingId)
+            : self::correctProduct($mappingId, $oldProduct, $product, $cvCode, 'Koreksi Product No melalui Edit Data Master CV.');
+    }
+
+    public static function correctProduct(int $mappingId, string $oldProduct, string $newProduct, string $cvCode, ?string $reason): self
+    {
+        $oldProduct = CvIdentifier::productNo($oldProduct);
+        $newProduct = CvIdentifier::productNo($newProduct);
+        if ($oldProduct === $newProduct) {
+            throw new InvalidArgumentException('Masukkan Product No baru yang berbeda dari Product No lama.');
+        }
+
+        return new self(
+            CvOperation::ProductCorrection,
+            [
+                ['productNo' => $oldProduct, 'cvCode' => null],
+                ['productNo' => $newProduct, 'cvCode' => CvIdentifier::cvCode($cvCode)],
+            ],
+            2,
+            0,
+            reason: self::validateReason($reason, required: true),
+            expectedMappingId: $mappingId,
         );
     }
 
@@ -82,12 +118,12 @@ final readonly class CvChangeSet
         }
 
         if ($reason === null || ! mb_check_encoding($reason, 'UTF-8') || preg_match('/\p{Cc}/u', $reason) !== 0) {
-            throw new InvalidArgumentException('Change reason must be nonblank UTF-8 text without control characters.');
+            throw new InvalidArgumentException('Isi alasan dengan teks UTF-8 yang valid tanpa karakter kontrol seperti tab atau baris baru.');
         }
 
         $reason = preg_replace('/\A\p{Z}+|\p{Z}+\z/u', '', $reason);
         if ($reason === null || $reason === '' || strlen($reason) > 500) {
-            throw new InvalidArgumentException('Change reason must contain 1 to 500 bytes.');
+            throw new InvalidArgumentException('Isi alasan dengan 1 sampai 500 byte setelah spasi di awal dan akhir dihapus.');
         }
 
         return $reason;

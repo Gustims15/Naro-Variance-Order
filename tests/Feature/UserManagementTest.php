@@ -227,7 +227,7 @@ class UserManagementTest extends TestCase
         return getenv('NORA_BF08_SQL_TEST') === '1';
     }
 
-    private function testDatabaseName(): string
+    private function isolatedDatabaseName(): string
     {
         return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
     }
@@ -240,7 +240,7 @@ class UserManagementTest extends TestCase
         if ($this->usesCvBaseline()) {
             CvTestDatabase::configure();
         } else {
-            config(['database.default' => 'sqlsrv', 'database.connections.sqlsrv.database' => $this->testDatabaseName(),
+            config(['database.default' => 'sqlsrv', 'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
                 'database.connections.sqlsrv.url' => null]);
             DB::purge('sqlsrv');
         }
@@ -251,14 +251,14 @@ class UserManagementTest extends TestCase
                     encrypt_option AS [tls], local_tcp_port AS [port]
                 FROM sys.dm_exec_connections WHERE session_id = @@SPID
                 SQL, [], false);
-            $this->assertSame($this->testDatabaseName(), $target->db);
+            $this->assertSame($this->isolatedDatabaseName(), $target->db);
             $this->assertSame('SQL2022', $target->instance);
             $this->assertSame(16, (int) $target->major);
             $this->assertSame(14333, (int) $target->port);
             $this->assertSame('TRUE', trim($target->tls));
             $this->assertSame('no', $connection->getConfig('trust_server_certificate'));
         }
-        $this->assertSame($this->usesCvBaseline() ? 21 : 20, DB::table('dbo.migrations')->count());
+        $this->assertSame($this->usesCvBaseline() ? 22 : 20, DB::table('dbo.migrations')->count());
         DB::beginTransaction();
         $this->transactionStarted = true;
     }
@@ -279,7 +279,7 @@ class UserManagementTest extends TestCase
     private function runProvisioningCommand(string $username, string $password): PendingCommand
     {
         return $this->artisan('nora:create-super-admin')
-            ->expectsQuestion('Ketik nama database tujuan untuk konfirmasi', $this->testDatabaseName())
+            ->expectsQuestion('Ketik nama database tujuan untuk konfirmasi', $this->isolatedDatabaseName())
             ->expectsQuestion('Username', $username)
             ->expectsQuestion('NIK', '0004440')
             ->expectsQuestion('Full Name', 'Operator Fixture')
