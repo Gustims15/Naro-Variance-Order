@@ -196,10 +196,6 @@
     overflow-wrap: anywhere;
 }
 
-.export-modal [hidden] {
-    display: none;
-}
-
 @container (max-width: 900px) {
     .dashboard-kpi-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));

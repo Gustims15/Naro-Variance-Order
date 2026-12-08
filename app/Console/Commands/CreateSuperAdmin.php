@@ -42,11 +42,8 @@ class CreateSuperAdmin extends Command
                     local_tcp_port AS [port], encrypt_option AS [tls], auth_scheme AS [scheme]
                 FROM sys.dm_exec_connections WHERE session_id = @@SPID
                 SQL, [], false);
-            $allowedDatabases = ['Nora_ppc', 'Nora_ppc_BF05_Test'];
-            if (app()->environment('testing') && getenv('NORA_BF08_SQL_TEST') === '1') {
-                $allowedDatabases[] = 'Nora_ppc_BF08_Test';
-            }
-            if ($target === null || ! in_array($target->db, $allowedDatabases, true)
+            $expectedDatabase = app()->environment('testing') ? 'Nora_ppc_Test' : 'Nora_ppc';
+            if ($target === null || $target->db !== $expectedDatabase
                 || $target->instance !== 'SQL2022' || (int) $target->major !== 16 || (int) $target->port !== 14333
                 || trim($target->tls) !== 'TRUE' || ! in_array(trim($target->scheme), ['KERBEROS', 'NTLM'], true)) {
                 throw new RuntimeException('Target cannot be verified.');

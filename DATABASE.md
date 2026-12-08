@@ -915,3 +915,20 @@ Grant tambahan produksi dibatasi ke SELECT dan INSERT pada dbo.CvMappingDeletion
 Backup cutover C:\SQL2022\Backup\Nora_ppc_0d1e66250d3741d4817fa8c973cf440a.bak dibuat dengan COPY_ONLY dan CHECKSUM dan kembali lulus RESTORE VERIFYONLY WITH CHECKSUM setelah cutover. Backup pra-migration juga diverifikasi ulang. Pemeriksaan pascacutover mengonfirmasi fingerprint sembilan tabel existing masih cocok dan jumlah event penghapusan tetap 0. Pemeriksaan efektif principal runtime memastikan sysadmin, db_owner, CREATE TABLE, ALTER schema, UPDATE, dan DELETE bernilai 0.
 
 **BF-08 COMPLETED.** BF0813 dan BF0820 lulus koneksi database setelah cutover menggunakan Windows Authentication dan TLS dengan validasi sertifikat, dari proses NoraPpcRuntime pada port smoke yang sudah ada. Listener BF0820 pada port 8000 tetap aktif. Tidak ada migration, grant, atau data uji tambahan saat penyelesaian gate rollback.
+
+## Konsolidasi database pengujian
+
+Nora_ppc_Test menjadi satu-satunya target SQL Server automated testing. Restore baseline BF-08 kosong dengan 22 migration lulus DBCC CHECKDB. Setelah regresi, Users, Customers, CvMappings, dan CvMappingDeletions tetap kosong. Guard memeriksa database, instance SQL2022, transport dan TLS serta menolak target yang tidak cocok. Provisioning dalam APP_ENV=testing hanya menerima Nora_ppc_Test. Pengujian tanpa SQL Server tetap memakai SQLite in-memory.
+
+Backup versi lama Nora_ppc_Test: C:\SQL2022\Backup\Nora_ppc_Test_before_cleanup_83875f13b9924048ba0416adbc8a34e2.bak. Backup sumber baseline BF-08: C:\SQL2022\Backup\Nora_ppc_BF08_Test_baseline_83875f13b9924048ba0416adbc8a34e2.bak. Keduanya COPY_ONLY dengan CHECKSUM dan lulus RESTORE VERIFYONLY WITH CHECKSUM.
+
+### Database lama yang dihapus setelah persetujuan kolektif
+
+- Nora_ppc_05D_Restore, Nora_ppc_Baseline_Restore, Nora_ppc_Baseline_Test
+- Nora_ppc_BF01_Test, Nora_ppc_BF02_Test, Nora_ppc_BF03_Test, Nora_ppc_BF04_Test, Nora_ppc_BF05_Test, Nora_ppc_BF06_Test, Nora_ppc_BF07_Test, Nora_ppc_BF08_Test
+- Nora_ppc_BF04_Restore, Nora_ppc_BF08_Rehearsal_18933de21f2721d3, Nora_ppc_BF0817_Preview, Nora_ppc_BF0820_Http, Nora_ppc_BF0820_Rehearsal
+- Nora_ppc_V11_Test, Nora_ppc_V12_Clean, Nora_ppc_V12_Restore
+
+Seluruh 19 database pada daftar eksplisit di atas dihapus di SQL2022 setelah identitas instance, TLS, sesi, lock, snapshot, SQL Agent, synonym, serta dependency lintas database diverifikasi. Semua backup COPY_ONLY WITH CHECKSUM lulus RESTORE VERIFYONLY WITH CHECKSUM sebelum DROP. Backup tersedia di C:\SQL2022\Backup dengan pola <nama_database>_final_cleanup_D8BFC9C9F1E0469690737AB4323E33F7.bak. Katalog akhir memuat Nora_ppc, Nora_ppc_Test, dan variance_order. Ketiganya tetap online dengan identitas katalog yang sama. Fingerprint sembilan tabel existing Nora_ppc cocok dengan baseline. Instance SQL2022 tetap berjalan.
+
+Backup pra-cutover cleanup C:\SQL2022\Backup\Nora_ppc_0616972b2a0948d89140ac43b0f2a637.bak menggunakan COPY_ONLY dan CHECKSUM dan lulus RESTORE VERIFYONLY WITH CHECKSUM. Cutover cleanup tidak menerapkan migration atau grant. Pemeriksaan pascacutover mengonfirmasi 22 migration dan nol event penghapusan pada Nora_ppc.

@@ -28,8 +28,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xls;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
-use RuntimeException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class MasterCvWorkflowTest extends TestCase
 {
@@ -41,12 +40,8 @@ class MasterCvWorkflowTest extends TestCase
     {
         parent::setUp();
 
-        if (getenv('NORA_BF08_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Use the verified BF-08 isolated SQL Server database.');
-        }
-
-        $restricted = getenv('NORA_BF08_WORKFLOW_RUNTIME') === '1';
-        $this->database = $restricted ? $this->runtimeDatabase() : CvTestDatabase::configure();
+        $restricted = getenv('NORA_TEST_RESTRICTED_RUNTIME') === '1';
+        $this->database = $restricted ? $this->runtimeDatabase() : SqlServerTestDatabase::configure();
         if ($restricted) {
             $this->assertSame(0, (int) $this->database->scalar("SELECT COALESCE(HAS_PERMS_BY_NAME('dbo.migrations','OBJECT','SELECT'), 0)"));
         } else {
@@ -387,25 +382,15 @@ class MasterCvWorkflowTest extends TestCase
         $receipt = $this->importReceipt($draft);
         $this->measure('commit', fn () => $this->commitImport($draft, $receipt), $metrics)->assertOk()->assertJsonPath('step', 'committed');
         $this->assertSame(2000, CvVersion::query()->sole()->TotalActiveMappings);
-        if (getenv('NORA_BF08_PERF_REPORT') === '1') {
+        if (getenv('NORA_TEST_PERF_REPORT') === '1') {
             fwrite(STDOUT, "\nCV_HTTP_PERF ".json_encode($metrics, JSON_THROW_ON_ERROR)."\n");
         }
     }
 
     private function runtimeDatabase(): Connection
     {
-        $target = 'Nora_ppc_BF08_Rehearsal_18933de21f2721d3';
-        config(['database.default' => 'sqlsrv', 'database.connections.sqlsrv.database' => $target, 'database.connections.sqlsrv.url' => null]);
-        DB::purge('sqlsrv');
-        Schema::clearResolvedInstance('db.schema');
-        $db = DB::connection();
+        $db = SqlServerTestDatabase::configure(restricted: true);
         foreach ([$db, Schema::getConnection(), DB::table('dbo.migrations')->getConnection(), (new User)->getConnection(), (new CvMapping)->getConnection(), (new CvVersion)->getConnection()] as $connection) {
-            $c = $connection->getConfig();
-            if ($c['host'] !== 'tcp:[::1]' || (int) $c['port'] !== 14333 || $c['database'] !== $target
-                || $c['encrypt'] !== 'yes' || $c['trust_server_certificate'] !== 'no'
-                || ! empty($c['username']) || ! empty($c['password']) || ! empty($c['read']) || ! empty($c['write'])) {
-                throw new RuntimeException('Unsafe runtime test configuration.');
-            }
             $identity = $connection->selectOne(<<<'SQL'
                 SELECT DB_NAME() db, ORIGINAL_LOGIN() runtime_login, CONVERT(varchar(30), SERVERPROPERTY('InstanceName')) instance,
                     CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) major, CONVERT(int, CONNECTIONPROPERTY('local_tcp_port')) port,
@@ -415,7 +400,7 @@ class MasterCvWorkflowTest extends TestCase
                     HAS_PERMS_BY_NAME('dbo.CvMappings','OBJECT','ALTER') alter_mapping,
                     HAS_PERMS_BY_NAME('dbo.CvMappings','OBJECT','DELETE') delete_mapping
                 SQL, [], false);
-            $this->assertSame($target, $identity->db);
+            $this->assertSame(SqlServerTestDatabase::NAME, $identity->db);
             $this->assertSame('LAPTOP-OFNANSTD\\NoraPpcRuntime', $identity->runtime_login);
             $this->assertSame('SQL2022', $identity->instance);
             $this->assertSame(16, (int) $identity->major);

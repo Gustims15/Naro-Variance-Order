@@ -16,12 +16,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class CustomerManagementTest extends TestCase
 {
-    private const string DATABASE = 'Nora_ppc_BF06_Test';
-
     private bool $transactionStarted = false;
 
     private ?string $fixturePassword = null;
@@ -1528,35 +1526,9 @@ class CustomerManagementTest extends TestCase
     // ISOLATED DATABASE SAFETY
     // =====================================================
 
-    private function usesCvBaseline(): bool
-    {
-        return getenv('NORA_BF08_SQL_TEST') === '1';
-    }
-
-    private function isolatedDatabaseName(): string
-    {
-        return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
-    }
-
     private function useIsolatedDatabase(): void
     {
-        if (! $this->usesCvBaseline() && getenv('NORA_BF06_SQL_TEST') !== '1') {
-            $this->markTestSkipped(
-                'Run explicitly against Nora_ppc_BF06_Test.'
-            );
-        }
-
-        if ($this->usesCvBaseline()) {
-            CvTestDatabase::configure();
-        } else {
-            config([
-                'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
-                'database.connections.sqlsrv.url' => null,
-            ]);
-
-            DB::purge('sqlsrv');
-        }
+        SqlServerTestDatabase::configure();
 
         $connections = [
             DB::connection(),
@@ -1587,7 +1559,7 @@ class CustomerManagementTest extends TestCase
 
             $this->assertNotNull($target);
 
-            $this->assertSame($this->isolatedDatabaseName(), $target->db);
+            $this->assertSame(SqlServerTestDatabase::NAME, $target->db);
             $this->assertSame('SQL2022', $target->instance);
             $this->assertSame(16, (int) $target->major);
             $this->assertSame(14333, (int) $target->port);
@@ -1609,7 +1581,7 @@ class CustomerManagementTest extends TestCase
         }
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 22 : 20),
+            22,
             DB::table('dbo.migrations')->count()
         );
 

@@ -1154,3 +1154,19 @@ Audit setelah cutover menemukan probe SQL lama dapat memberi exit code 0 setelah
 
 
 **BF-08 COMPLETED.** BF0820 aktif di port 8000. BF0813 terverifikasi sebagai fallback terhadap skema saat ini tanpa event penghapusan. Setelah event penghapusan dipublikasikan, ikuti batasan rollback pada DATABASE.md.
+
+## Global Project & Environment Cleanup
+
+Checkpoint BF-08: 4d30874. Audit mencakup route HTTP dan console, model/factory/migration, Blade, CSS, JavaScript, konfigurasi, dependency terkunci, dan deployment. Route demo Artisan inspire serta registrasi file route console dihapus. Standar hidden tetap berada di reset global dan empat aturan halaman yang menduplikasi perilaku tersebut dihapus. README kini mengarah ke dokumen proyek dan endpoint lokal. Aset aplikasi, relasi model, permission, validasi, dan archive migration yang dirujuk tetap dipertahankan.
+
+Storage development dibersihkan dari lima screenshot uji, 15 salinan migration staging yang cocok dengan Git setelah normalisasi line ending, dan 32 file draft serta lock kedaluwarsa melalui prune aplikasi. Lima salinan staging yang berbeda dari versi Git dipindahkan ke arsip lokal di luar workspace dengan manifest SHA-256. SQLite lama berisi data dan dipertahankan.
+
+Audit dependency tidak menemukan penghapusan yang terverifikasi aman. Laravel menggunakan concurrently di Windows, multiplex di platform lain, dan Pail di alur dev. Vite dan plugin Laravel dipakai saat build. Formatter, runner, integrasi tools development, PhpSpreadsheet, dan dependency runtime tetap dicatat dalam lock file.
+
+Deploy-NoraPpc.ps1 membatasi mode terisolasi pada Nora_ppc_Test, menghapus transisi sekali pakai dari listener development, dan memeriksa fallback sebelum cutover. Release yang belum mampu membaca event penghapusan ditolak jika event sudah ada. Port preview 8001 ditutup. Kandidat NoraPpc-Runtime-BF0820-Cleanup telah di-stage dengan 150 hash artefak cocok. Cutover lulus. Kandidat aktif dengan PID 32388 sebagai LAPTOP-OFNANSTD\NoraPpcRuntime. Port 8000 menjadi satu-satunya listener HTTP proyek. GET /up, /login, dan aset Vite memberi 200, serta akses tamu ke Master CV memberi 302 ke /login. Probe SQL proses aktif mengonfirmasi Windows Authentication, TLS dengan validasi sertifikat, serta izin runtime terbatas.
+
+Targeted workflow dan authorization lulus 15 tes dengan 752 assertion. Targeted provisioning lulus satu tes dengan 55 assertion. Full regression lulus 293 tes dengan 12.827 assertion tanpa skip dalam 35,241 detik pada Nora_ppc_Test dengan limit PHPUnit 256 MiB. Pint, build Vite, validasi Composer, dan sintaks PowerShell lulus.
+
+BF0820 tanpa suffix tetap menjadi fallback yang kompatibel dengan event penghapusan. Storage runtime bersama tetap berada di bawah direktori BF0813. BF0842 dan RestrictedGate-3d68dd10 dihapus setelah pemeriksaan referensi, proses, service, scheduled task, dan storage. Verifikasi akhir mengonfirmasi port 8000 tetap aktif sebagai NoraPpcRuntime, /up dan /login memberi HTTP 200, dan konfigurasi aktif tidak merujuk database yang telah dihapus. Backup dan hasil finalisasi database dicatat di DATABASE.md.
+
+**GLOBAL PROJECT & ENVIRONMENT CLEANUP COMPLETED.**

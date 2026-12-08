@@ -12,10 +12,9 @@ param(
     [ValidateRange(1, 65535)] [int] $Port = 8000,
     [ValidateRange(8002, 65535)] [int] $SmokePort = 8019,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]+$')] [string] $CurrentReleaseName,
-    [int] $LegacyDevelopmentPid,
     [string] $StoragePath,
     [switch] $Isolated,
-    [switch] $RestrictedRehearsal,
+    [switch] $RestrictedSmoke,
     [switch] $AuthorizeCutover
 )
 
@@ -31,13 +30,13 @@ if ($releaseBase.Equals($source, [StringComparison]::OrdinalIgnoreCase) -or
     $source.StartsWith($releaseBase + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Development and runtime directories must be separate.'
 }
-if ($RestrictedRehearsal) {
-    if ($Isolated -or $AuthorizeCutover -or $Database -ne 'Nora_ppc_BF0820_Rehearsal' -or
+if ($RestrictedSmoke) {
+    if ($Isolated -or $AuthorizeCutover -or $Database -ne 'Nora_ppc_Test' -or
         $Mode -notin @('Stage', 'Smoke') -or $Port -lt 8002 -or $SmokePort -eq $Port) {
-        throw 'Restricted rehearsal allows only Stage and Smoke against the verified rehearsal clone on alternate ports.'
+        throw 'Restricted smoke allows only Stage and Smoke against the canonical test database on alternate ports.'
     }
 } elseif ($Isolated) {
-    if ($Database -notmatch '^Nora_ppc_.*(Test|Preview|Rehearsal|Http)$' -or $Port -lt 8002 -or $SmokePort -eq $Port) {
+    if ($Database -ne 'Nora_ppc_Test' -or $Port -lt 8002 -or $SmokePort -eq $Port) {
         throw 'An isolated run requires an isolated database and distinct ports at or above 8002.'
     }
 } elseif ($Database -ne 'Nora_ppc') {
@@ -45,10 +44,6 @@ if ($RestrictedRehearsal) {
 }
 if ($Mode -in @('Cutover', 'Rollback') -and (!$AuthorizeCutover -or !$CurrentReleaseName -or $CurrentReleaseName -eq $ReleaseName -or $SmokePort -eq $Port)) {
     throw 'Cutover and rollback require explicit authorization, distinct releases and a separate smoke port.'
-}
-if ($LegacyDevelopmentPid -and ($Mode -ne 'Cutover' -or $Isolated -or $RestrictedRehearsal -or $Port -ne 8000 -or
-    $CurrentReleaseName -ne 'NoraPpc-Runtime-BF0813')) {
-    throw 'Legacy transition is limited to an authorized live cutover with the BF0813 rollback release.'
 }
 
 function Get-ReleasePath([string] $Name) {
@@ -112,22 +107,6 @@ function Assert-Listener([string] $Release, [int] $ListenPort) {
     return $process
 }
 
-function Assert-CurrentListener([string] $Release) {
-    if (!$LegacyDevelopmentPid) { return (Assert-Listener $Release $Port) }
-    $listener = Get-Listener $Port
-    if (!$listener -or $listener.OwningProcess -ne $LegacyDevelopmentPid) { throw 'The approved development listener is no longer active.' }
-    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$LegacyDevelopmentPid"
-    $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
-    $operator = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $routerRoot = Join-Path $source 'vendor\laravel\framework\src\Illuminate\Foundation'
-    if ($owner.ReturnValue -ne 0 -or "$($owner.Domain)\$($owner.User)" -ne $operator -or
-        $process.ExecutablePath -ne $php -or !$process.CommandLine.Contains($routerRoot) -or
-        $process.CommandLine -notmatch '(?:^|\s)-S\s+127\.0\.0\.1:8000(?:\s|$)') {
-        throw 'The legacy listener does not match the approved development checkout and operator.'
-    }
-    return $process
-}
-
 function Quote-PowerShell([string] $Value) {
     return "'" + $Value.Replace("'", "''") + "'"
 }
@@ -179,10 +158,14 @@ if (getenv('NORA_DEPLOY_CHECK_EVENTS') === '1' && ((int)$identity->read_events !
         && (!$isDenied($identity->update_events) || !$isDenied($identity->delete_events))))) {
     throw new RuntimeException('Unexpected CV deletion-event permissions.');
 }
+if (getenv('NORA_DEPLOY_CHECK_EVENTS') !== '1' && ((int) $identity->read_events !== 1
+    || (int) $db->scalar('SELECT COUNT_BIG(*) FROM dbo.CvMappingDeletions', [], false) !== 0)) {
+    throw new RuntimeException('This release cannot interpret CV deletion events on the target database.');
+}
 echo "Windows authentication, verified TLS configuration and database preflight passed.\n";
 '@
 
-function Start-Release([string] $Release, [int] $ListenPort, [string] $Storage, [bool] $CheckEvents) {
+function Start-Release([string] $Release, [int] $ListenPort, [string] $Storage) {
     if (Get-Listener $ListenPort) { throw "Port $ListenPort is already occupied." }
     $router = Join-Path $Release 'vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php'
     $launchId = [Guid]::NewGuid().ToString('N')
@@ -192,7 +175,7 @@ function Start-Release([string] $Release, [int] $ListenPort, [string] $Storage, 
         NORA_DEPLOY_DATABASE = $Database
         NORA_DEPLOY_ACTOR = $identity
         NORA_DEPLOY_ISOLATED = if ($Isolated) { '1' } else { '0' }
-        NORA_DEPLOY_CHECK_EVENTS = if ($CheckEvents) { '1' } else { '0' }
+        NORA_DEPLOY_CHECK_EVENTS = if (Test-Path -LiteralPath (Join-Path $Release 'database/migrations/2026_12_08_133253_add_cv_mapping_deletions.php')) { '1' } else { '0' }
         LARAVEL_STORAGE_PATH = $Storage
     }
     $probeCommand = 'cd /d "' + $Release + '" && "' + $php + '" -d memory_limit=128M -d variables_order=EGPCS'
@@ -326,11 +309,11 @@ Assert-Bundle $release
 $active = $null
 if ($Mode -in @('Cutover', 'Rollback')) {
     $current = Get-ReleasePath $CurrentReleaseName
-    $active = Assert-CurrentListener $current
+    $active = Assert-Listener $current $Port
 }
 if ($Mode -eq 'Smoke') {
     $storage = Join-Path $release 'storage'
-    Start-Release $release $SmokePort $storage $true
+    Start-Release $release $SmokePort $storage
     $listener = Assert-Listener $release $SmokePort
     Stop-Process -Id $listener.ProcessId -Force
     return
@@ -347,22 +330,22 @@ Assert-Bundle $current
 if ((Get-FileHash -LiteralPath (Join-Path $current '.env')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $release '.env')).Hash) {
     throw 'Both releases must use the same runtime .env.'
 }
-if ($LegacyDevelopmentPid) {
-    Start-Release $current $SmokePort $storage $false
+if ($Mode -eq 'Cutover') {
+    Start-Release $current $SmokePort $storage
     $rollbackSmoke = Assert-Listener $current $SmokePort
     Stop-Process -Id $rollbackSmoke.ProcessId -Force
 }
-Start-Release $release $SmokePort (Join-Path $release 'storage') ($Mode -eq 'Cutover')
+Start-Release $release $SmokePort (Join-Path $release 'storage')
 $smoke = Assert-Listener $release $SmokePort
 Stop-Process -Id $smoke.ProcessId -Force
 if ($Mode -eq 'Cutover') { Backup-Database }
-$verified = Assert-CurrentListener $current
+$verified = Assert-Listener $current $Port
 if ($active.ProcessId -ne $verified.ProcessId -or $active.CreationDate -ne $verified.CreationDate) { throw 'The current listener changed after preflight.' }
 Stop-Process -Id $verified.ProcessId -Force
 try {
-    Start-Release $release $Port $storage ($Mode -eq 'Cutover')
+    Start-Release $release $Port $storage
 } catch {
     Write-Warning 'Switch failed. Restarting the previous release with the same storage.'
-    Start-Release $current $Port $storage ($Mode -eq 'Rollback')
+    Start-Release $current $Port $storage
     throw
 }

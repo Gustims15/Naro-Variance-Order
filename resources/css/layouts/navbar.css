@@ -124,10 +124,6 @@
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
 }
 
-.profile-menu[hidden] {
-    display: none;
-}
-
 .profile-menu-header {
     display: flex;
     flex-direction: column;

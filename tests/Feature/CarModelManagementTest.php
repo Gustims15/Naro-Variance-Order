@@ -22,12 +22,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class CarModelManagementTest extends TestCase
 {
-    private const string DATABASE = 'Nora_ppc_BF07_Test';
-
     private bool $transactionStarted = false;
 
     private ?string $fixturePassword = null;
@@ -67,7 +65,7 @@ class CarModelManagementTest extends TestCase
         );
 
         $this->assertSame(
-            $this->isolatedDatabaseName(),
+            SqlServerTestDatabase::NAME,
             $target->db
         );
 
@@ -3492,35 +3490,9 @@ class CarModelManagementTest extends TestCase
     // ISOLATED DATABASE SAFETY
     // =====================================================
 
-    private function usesCvBaseline(): bool
-    {
-        return getenv('NORA_BF08_SQL_TEST') === '1';
-    }
-
-    private function isolatedDatabaseName(): string
-    {
-        return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
-    }
-
     private function useIsolatedDatabase(): void
     {
-        if (! $this->usesCvBaseline() && getenv('NORA_BF07_SQL_TEST') !== '1') {
-            $this->markTestSkipped(
-                'Run explicitly against Nora_ppc_BF07_Test.'
-            );
-        }
-
-        if ($this->usesCvBaseline()) {
-            CvTestDatabase::configure();
-        } else {
-            config([
-                'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
-                'database.connections.sqlsrv.url' => null,
-            ]);
-
-            DB::purge('sqlsrv');
-        }
+        SqlServerTestDatabase::configure();
 
         $connections = [
             DB::connection(),
@@ -3553,7 +3525,7 @@ class CarModelManagementTest extends TestCase
             $this->assertNotNull($target);
 
             $this->assertSame(
-                $this->isolatedDatabaseName(),
+                SqlServerTestDatabase::NAME,
                 $target->db
             );
 
@@ -3602,12 +3574,12 @@ class CarModelManagementTest extends TestCase
         );
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 24 : 21),
+            24,
             (int) $structure->total
         );
 
         $this->assertSame(
-            ($this->usesCvBaseline() ? 22 : 20),
+            22,
             DB::table('dbo.migrations')->count()
         );
 

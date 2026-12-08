@@ -8,12 +8,16 @@ use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 use Tests\Feature\EloquentModelFoundationTest;
 
-final class CvTestDatabase
+final class SqlServerTestDatabase
 {
-    public const string NAME = 'Nora_ppc_BF08_Test';
+    public const string NAME = 'Nora_ppc_Test';
 
-    public static function configure(): Connection
+    public static function configure(bool $restricted = false): Connection
     {
+        if (! app()->environment('testing') || app()->configurationIsCached()) {
+            throw new RuntimeException('SQL Server tests require the uncached testing environment.');
+        }
+
         config([
             'database.default' => 'sqlsrv',
             'database.connections.sqlsrv.database' => self::NAME,
@@ -32,13 +36,13 @@ final class CvTestDatabase
             ),
         ];
         foreach ($connections as $connection) {
-            self::verify($connection);
+            self::verify($connection, $restricted);
         }
 
         return DB::connection();
     }
 
-    public static function verify(Connection $connection): void
+    public static function verify(Connection $connection, bool $restricted = false): void
     {
         if ($connection->getDriverName() !== 'sqlsrv'
             || $connection->getConfig('database') !== self::NAME
@@ -46,19 +50,27 @@ final class CvTestDatabase
             || (int) $connection->getConfig('port') !== 14333
             || $connection->getConfig('encrypt') !== 'yes'
             || $connection->getConfig('trust_server_certificate') !== 'no'
+            || $connection->getConfig('username') || $connection->getConfig('password') || $connection->getConfig('url')
             || $connection->getConfig('read') || $connection->getConfig('write')) {
-            throw new RuntimeException('Unsafe BF-08 test configuration.');
+            throw new RuntimeException('Unsafe test database configuration.');
         }
 
-        $target = $connection->selectOne(<<<'SQL'
+        $identityQuery = $restricted ? <<<'SQL'
+            SELECT DB_NAME() AS [db], CONVERT(varchar(30), SERVERPROPERTY('InstanceName')) AS instance,
+                CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) AS major,
+                CONVERT(int, CONNECTIONPROPERTY('local_tcp_port')) AS port,
+                CONVERT(varchar(20), CONNECTIONPROPERTY('auth_scheme')) AS auth_scheme
+            SQL : <<<'SQL'
             SELECT DB_NAME() AS [db], CONVERT(varchar(30), SERVERPROPERTY('InstanceName')) AS instance,
                 CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) AS major,
                 local_tcp_port AS port, encrypt_option AS tls
             FROM sys.dm_exec_connections WHERE session_id = @@SPID AND net_transport = 'TCP'
-            SQL, [], false);
+            SQL;
+        $target = $connection->selectOne($identityQuery, [], false);
         if ($target === null || $target->db !== self::NAME || $target->instance !== 'SQL2022'
-            || (int) $target->major !== 16 || (int) $target->port !== 14333 || trim($target->tls) !== 'TRUE') {
-            throw new RuntimeException('Unexpected BF-08 SQL Server identity.');
+            || (int) $target->major !== 16 || (int) $target->port !== 14333
+            || ($restricted ? ! in_array(trim($target->auth_scheme), ['NTLM', 'KERBEROS'], true) : trim($target->tls) !== 'TRUE')) {
+            throw new RuntimeException('Unexpected test SQL Server identity.');
         }
     }
 }

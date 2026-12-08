@@ -15,16 +15,13 @@ use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use LogicException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class ThreeRoleAuthorizationTest extends TestCase
 {
-    private const string DATABASE = 'Nora_ppc_BF04_Test';
-
     private bool $transactionStarted = false;
 
     protected function tearDown(): void
@@ -240,43 +237,9 @@ class ThreeRoleAuthorizationTest extends TestCase
 
     private function useIsolatedDatabase(): void
     {
-        if (getenv('NORA_BF08_SQL_TEST') === '1') {
-            $connection = CvTestDatabase::configure();
-            $this->assertSame(22, DB::table('dbo.migrations')->count());
-            $connection->beginTransaction();
-            $this->transactionStarted = true;
-
-            return;
-        }
-
-        if (getenv('NORA_BF04_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF04_Test.');
-        }
-        config([
-            'database.default' => 'sqlsrv',
-            'database.connections.sqlsrv.database' => self::DATABASE,
-            'database.connections.sqlsrv.url' => null,
-        ]);
-        DB::purge('sqlsrv');
-
-        foreach ([DB::connection(), DB::table('dbo.migrations')->getConnection(), Schema::getConnection(),
-            (new User)->getConnection(), (new ActivityLog)->getConnection()] as $connection) {
-            $result = $connection->selectOne(<<<'SQL'
-                SELECT DB_NAME() AS [db], CAST(SERVERPROPERTY('InstanceName') AS varchar(50)) AS [instance],
-                    CAST(SERVERPROPERTY('ProductMajorVersion') AS int) AS [major],
-                    encrypt_option AS [tls], local_tcp_port AS [port]
-                FROM sys.dm_exec_connections WHERE session_id = @@SPID
-                SQL, [], false);
-            $this->assertSame(self::DATABASE, $result->db);
-            $this->assertSame('SQL2022', $result->instance);
-            $this->assertSame(16, (int) $result->major);
-            $this->assertSame(14333, (int) $result->port);
-            $this->assertSame('TRUE', trim($result->tls));
-            $this->assertSame('no', $connection->getConfig('trust_server_certificate'));
-        }
-        $this->assertSame(20, DB::table('dbo.migrations')->count());
-
-        DB::beginTransaction();
+        $connection = SqlServerTestDatabase::configure();
+        $this->assertSame(22, $connection->table('dbo.migrations')->count());
+        $connection->beginTransaction();
         $this->transactionStarted = true;
     }
 }

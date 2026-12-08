@@ -28,7 +28,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 use ZipArchive;
 
 class MasterCvManagementTest extends TestCase
@@ -43,11 +43,7 @@ class MasterCvManagementTest extends TestCase
     {
         parent::setUp();
 
-        if (getenv('NORA_BF08_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF08_Test.');
-        }
-
-        $this->connection = CvTestDatabase::configure();
+        $this->connection = SqlServerTestDatabase::configure();
         $this->assertSame(22, $this->connection->table('dbo.migrations')->count());
         $this->assertSame(0, CvVersion::query()->count());
         $this->connection->beginTransaction();
@@ -319,7 +315,7 @@ class MasterCvManagementTest extends TestCase
         $this->assertLessThan(160, $queries['initial_commit']);
         $this->assertLessThan(50, $queries['update_commit']);
 
-        if (getenv('NORA_BF08_PERF_REPORT') === '1') {
+        if (getenv('NORA_TEST_PERF_REPORT') === '1') {
             fwrite(STDOUT, "\nCV_PERF ".json_encode(['size' => $size, 'mode' => $full ? 'full' : 'partial', 'max_bindings' => $maxBindings, 'phases' => $measurements], JSON_THROW_ON_ERROR)."\n");
         }
     }

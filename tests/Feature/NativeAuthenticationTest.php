@@ -17,12 +17,10 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use LogicException;
 use RuntimeException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class NativeAuthenticationTest extends TestCase
 {
-    private const string DATABASE = 'Nora_ppc_BF03_Test';
-
     private bool $transactionStarted = false;
 
     protected function setUp(): void
@@ -294,32 +292,9 @@ class NativeAuthenticationTest extends TestCase
         }
     }
 
-    private function usesCvBaseline(): bool
-    {
-        return getenv('NORA_BF08_SQL_TEST') === '1';
-    }
-
-    private function isolatedDatabaseName(): string
-    {
-        return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
-    }
-
     private function useIsolatedDatabase(): void
     {
-        if (! $this->usesCvBaseline() && getenv('NORA_BF03_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF03_Test.');
-        }
-
-        if ($this->usesCvBaseline()) {
-            CvTestDatabase::configure();
-        } else {
-            config([
-                'database.default' => 'sqlsrv',
-                'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
-                'database.connections.sqlsrv.url' => null,
-            ]);
-            DB::purge('sqlsrv');
-        }
+        SqlServerTestDatabase::configure();
 
         foreach ([DB::connection(), DB::table('dbo.migrations')->getConnection(), Schema::getConnection(), (new User)->getConnection()] as $connection) {
             $result = $connection->selectOne(<<<'SQL'
@@ -328,14 +303,14 @@ class NativeAuthenticationTest extends TestCase
                     encrypt_option AS [tls], local_tcp_port AS [port]
                 FROM sys.dm_exec_connections WHERE session_id = @@SPID
                 SQL, [], false);
-            $this->assertSame($this->isolatedDatabaseName(), $result->db);
+            $this->assertSame(SqlServerTestDatabase::NAME, $result->db);
             $this->assertSame('SQL2022', $result->instance);
             $this->assertSame(16, (int) $result->major);
             $this->assertSame(14333, (int) $result->port);
             $this->assertSame('TRUE', trim($result->tls));
             $this->assertSame('no', $connection->getConfig('trust_server_certificate'));
         }
-        $this->assertSame($this->usesCvBaseline() ? 22 : 20, DB::table('dbo.migrations')->count());
+        $this->assertSame(22, DB::table('dbo.migrations')->count());
 
         DB::beginTransaction();
         $this->transactionStarted = true;

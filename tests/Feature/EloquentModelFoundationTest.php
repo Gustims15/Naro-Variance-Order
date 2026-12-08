@@ -34,7 +34,7 @@ use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class EloquentModelFoundationTest extends TestCase
 {
@@ -212,11 +212,7 @@ class EloquentModelFoundationTest extends TestCase
 
     public function test_sql_server_clean_baseline_and_model_queries(): void
     {
-        if (getenv('NORA_BF08_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF08_Test.');
-        }
-
-        $connection = CvTestDatabase::configure();
+        $connection = SqlServerTestDatabase::configure();
         $this->assertSame(22, DB::table('dbo.migrations')->count());
         $connection->beginTransaction();
         try {

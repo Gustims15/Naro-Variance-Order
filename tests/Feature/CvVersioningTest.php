@@ -23,7 +23,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class CvVersioningTest extends TestCase
 {
@@ -233,7 +233,7 @@ class CvVersioningTest extends TestCase
         $writer = $this->database();
         config(['database.connections.bf08_contender' => $writer->getConfig()]);
         $contender = DB::connection('bf08_contender');
-        CvTestDatabase::verify($contender);
+        SqlServerTestDatabase::verify($contender);
         $this->assertNotSame((int) $writer->scalar('SELECT @@SPID'), (int) $contender->scalar('SELECT @@SPID'));
         try {
             $this->withFixtures(function () use ($contender): void {
@@ -271,17 +271,13 @@ class CvVersioningTest extends TestCase
 
     private function database(): Connection
     {
-        if (getenv('NORA_BF08_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF08_Test.');
-        }
-
-        return CvTestDatabase::configure();
+        return SqlServerTestDatabase::configure();
     }
 
     private function withFixtures(callable $operation): void
     {
         $connection = DB::connection();
-        CvTestDatabase::verify($connection);
+        SqlServerTestDatabase::verify($connection);
         $connection->beginTransaction();
         try {
             CvVersionLock::acquire($connection, exclusive: true);

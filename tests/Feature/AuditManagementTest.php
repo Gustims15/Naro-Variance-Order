@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
 use RuntimeException;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class AuditManagementTest extends TestCase
 {
@@ -119,11 +119,7 @@ class AuditManagementTest extends TestCase
 
     public function test_sql_server_model_and_batch_audit(): void
     {
-        if (getenv('NORA_BF08_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF08_Test.');
-        }
-
-        $connection = CvTestDatabase::configure();
+        $connection = SqlServerTestDatabase::configure();
         $this->assertSame(22, DB::table('dbo.migrations')->count());
         $connection->beginTransaction();
         $mappings = iterator_to_array(EloquentModelFoundationTest::modelMappings());

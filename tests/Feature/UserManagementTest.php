@@ -12,12 +12,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\PendingCommand;
-use Tests\Support\CvTestDatabase;
+use Tests\Support\SqlServerTestDatabase;
 
 class UserManagementTest extends TestCase
 {
-    private const string DATABASE = 'Nora_ppc_BF05_Test';
-
     private bool $transactionStarted = false;
 
     protected function setUp(): void
@@ -222,28 +220,10 @@ class UserManagementTest extends TestCase
         $this->put(route('profile.password.update'), ['_token' => 'invalid'])->assertStatus(419);
     }
 
-    private function usesCvBaseline(): bool
-    {
-        return getenv('NORA_BF08_SQL_TEST') === '1';
-    }
-
-    private function isolatedDatabaseName(): string
-    {
-        return $this->usesCvBaseline() ? CvTestDatabase::NAME : self::DATABASE;
-    }
-
     private function useIsolatedDatabase(): void
     {
-        if (! $this->usesCvBaseline() && getenv('NORA_BF05_SQL_TEST') !== '1') {
-            $this->markTestSkipped('Run explicitly against Nora_ppc_BF05_Test.');
-        }
-        if ($this->usesCvBaseline()) {
-            CvTestDatabase::configure();
-        } else {
-            config(['database.default' => 'sqlsrv', 'database.connections.sqlsrv.database' => $this->isolatedDatabaseName(),
-                'database.connections.sqlsrv.url' => null]);
-            DB::purge('sqlsrv');
-        }
+        SqlServerTestDatabase::configure();
+
         foreach ([DB::connection(), DB::table('dbo.migrations')->getConnection(), Schema::getConnection(), (new User)->getConnection()] as $connection) {
             $target = $connection->selectOne(<<<'SQL'
                 SELECT DB_NAME() AS [db], CAST(SERVERPROPERTY('InstanceName') AS varchar(50)) AS [instance],
@@ -251,14 +231,14 @@ class UserManagementTest extends TestCase
                     encrypt_option AS [tls], local_tcp_port AS [port]
                 FROM sys.dm_exec_connections WHERE session_id = @@SPID
                 SQL, [], false);
-            $this->assertSame($this->isolatedDatabaseName(), $target->db);
+            $this->assertSame(SqlServerTestDatabase::NAME, $target->db);
             $this->assertSame('SQL2022', $target->instance);
             $this->assertSame(16, (int) $target->major);
             $this->assertSame(14333, (int) $target->port);
             $this->assertSame('TRUE', trim($target->tls));
             $this->assertSame('no', $connection->getConfig('trust_server_certificate'));
         }
-        $this->assertSame($this->usesCvBaseline() ? 22 : 20, DB::table('dbo.migrations')->count());
+        $this->assertSame(22, DB::table('dbo.migrations')->count());
         DB::beginTransaction();
         $this->transactionStarted = true;
     }
@@ -279,7 +259,7 @@ class UserManagementTest extends TestCase
     private function runProvisioningCommand(string $username, string $password): PendingCommand
     {
         return $this->artisan('nora:create-super-admin')
-            ->expectsQuestion('Ketik nama database tujuan untuk konfirmasi', $this->isolatedDatabaseName())
+            ->expectsQuestion('Ketik nama database tujuan untuk konfirmasi', SqlServerTestDatabase::NAME)
             ->expectsQuestion('Username', $username)
             ->expectsQuestion('NIK', '0004440')
             ->expectsQuestion('Full Name', 'Operator Fixture')
