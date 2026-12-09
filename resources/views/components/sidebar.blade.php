@@ -4,6 +4,7 @@
     $dashboardActive = request()->routeIs('dashboard');
     $importsActive = request()->routeIs('imports.*');
     $usersActive = request()->routeIs('users.*');
+    $activityActive = request()->routeIs('activity-logs.*');
     $customersActive = request()->routeIs('customers.*');
     $masterCvActive = request()->routeIs('master-cv.*');
 @endphp
@@ -81,6 +82,17 @@
                     <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
                 </svg>
                 Kelola Pengguna
+            </a>
+        @endcan
+        @can(Permission::ViewActivityLogs->value)
+            <a href="{{ route('activity-logs.index') }}"
+               class="menu-link {{ $activityActive ? 'active' : '' }}"
+               @if ($activityActive) aria-current="page" @endif>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M12 7v5l3 2"/>
+                </svg>
+                Riwayat Aktivitas
             </a>
         @endcan
     </nav>

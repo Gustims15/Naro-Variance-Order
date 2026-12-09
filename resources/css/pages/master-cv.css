@@ -48,41 +48,6 @@
     margin-top: 12px;
 }
 
-.cv-review-modal {
-    width: min(620px, calc(100% - 28px));
-    overflow: hidden;
-}
-
-.cv-review-modal[open],
-.cv-review-content,
-.cv-review-form {
-    display: flex;
-    flex-direction: column;
-}
-
-.cv-review-modal .modal-header,
-.cv-review-modal .modal-footer {
-    flex: none;
-}
-
-.cv-review-content,
-.cv-review-form,
-.cv-review-body {
-    min-height: 0;
-}
-
-.cv-review-body {
-    overflow: auto;
-    overscroll-behavior: contain;
-    align-content: start;
-    grid-auto-rows: max-content;
-    gap: 10px;
-}
-
-.cv-review-modal .modal-footer {
-    flex-wrap: wrap;
-}
-
 .cv-review-acknowledgement {
     display: flex;
     align-items: baseline;
@@ -100,50 +65,5 @@
     flex-wrap: wrap;
     justify-content: space-between;
     overflow-wrap: anywhere;
-}
-
-.cv-icon-button {
-    display: inline-grid;
-    place-items: center;
-    padding: 0;
-    width: 34px;
-    height: 34px;
-}
-
-.cv-icon-button svg {
-    width: 17px;
-    height: 17px;
-}
-
-.cv-action-popover {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    padding: 4px;
-    min-width: 168px;
-    max-width: calc(100vw - 16px);
-    max-height: calc(100dvh - 16px);
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-    box-shadow: 0 4px 12px rgb(20 35 55 / 15%);
-}
-
-.cv-action-popover button {
-    display: block;
-    width: 100%;
-    padding: 8px 10px;
-    color: var(--text-primary);
-    background: transparent;
-    border: 0;
-    text-align: left;
-    text-decoration: none;
-    font: inherit;
-    cursor: pointer;
-}
-
-.cv-action-popover button:is(:hover, :focus-visible) {
-    background: #edf1f6;
 }
 

@@ -15,12 +15,12 @@
         @include('master-cv.import-modal')
     @endif
     @if ($canManage || $canImport)
-        <dialog class="modal cv-review-modal" id="cvReviewModal" aria-labelledby="cvReviewTitle">
+        <dialog class="modal review-modal" id="cvReviewModal" aria-labelledby="cvReviewTitle">
             <header class="modal-header">
                 <h2 id="cvReviewTitle" tabindex="-1">Konfirmasi Perubahan</h2>
                 <button type="button" class="modal-close" data-close-modal aria-label="Tutup">&times;</button>
             </header>
-            <div class="cv-review-content" data-cv-review-content></div>
+            <div class="review-modal-stack" data-cv-review-content></div>
         </dialog>
     @endif
 </div>

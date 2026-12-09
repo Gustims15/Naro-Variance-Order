@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasBusinessColumns;
-use Database\Factories\CustomerFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,8 +11,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Customer extends Model
 {
     use HasBusinessColumns;
-
-    /** @use HasFactory<CustomerFactory> */
     use HasFactory;
 
     protected $table = 'dbo.Customers';
@@ -25,14 +22,24 @@ class Customer extends Model
     {
         return [
             'IsActive' => 'boolean',
+            'IsDeleted' => 'boolean',
         ];
+    }
+
+    /** @param Builder<Customer> $query */
+    public function scopeNotDeleted(Builder $query): void
+    {
+        $query->where('IsDeleted', false);
     }
 
     /** @param Builder<Customer> $query */
     public function scopeAvailableForReporting(Builder $query): void
     {
         $query->where(function (Builder $customers): void {
-            $customers->where('IsActive', true)->orWhereHas('snapshots.versions');
+            $customers->where('IsActive', true)->orWhereHas(
+                'snapshots.versions',
+                static fn (Builder $versions): Builder => $versions->where('IsDeleted', false),
+            );
         });
     }
 

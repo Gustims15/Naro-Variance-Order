@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Models\Concerns\HasBusinessColumns;
 use App\Support\Cv\CvIdentifier;
-use Database\Factories\CvMappingFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -15,8 +14,6 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 class CvMapping extends Model
 {
     use HasBusinessColumns;
-
-    /** @use HasFactory<CvMappingFactory> */
     use HasFactory;
 
     protected $table = 'dbo.CvMappings';

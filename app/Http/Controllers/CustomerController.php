@@ -40,6 +40,7 @@ class CustomerController extends Controller
         $status = $filters['status'] ?? '';
 
         $query = Customer::query()
+            ->notDeleted()
             ->select([
                 'Id',
                 'CustomerName',
@@ -77,6 +78,8 @@ class CustomerController extends Controller
             'customers' => $customers,
             'search' => $search,
             'status' => $status,
+            'listQuery' => array_filter(['search' => $search, 'status' => $status])
+                + ($customers->currentPage() > 1 ? ['page' => $customers->currentPage()] : []),
         ]);
     }
 
@@ -131,8 +134,7 @@ class CustomerController extends Controller
             throw $exception->errorBag('editCustomer');
         }
 
-        return redirect()
-            ->route('customers.index')
+        return $this->returnToList($request)
             ->with('status', 'Customer berhasil diperbarui.');
     }
 
@@ -168,9 +170,22 @@ class CustomerController extends Controller
             throw $exception->errorBag('customerStatus');
         }
 
-        return redirect()
-            ->route('customers.index')
+        return $this->returnToList($request)
             ->with('status', 'Status Customer berhasil diperbarui.');
+    }
+
+    public function destroy(Request $request, Customer $customer): RedirectResponse
+    {
+        $this->management->delete($request->user(), $customer);
+
+        return $this->returnToList($request)->with('status', 'Customer berhasil dihapus.');
+    }
+
+    private function returnToList(Request $request): RedirectResponse
+    {
+        $query = array_intersect_key($request->query(), array_flip(['search', 'status', 'page']));
+
+        return redirect()->route('customers.index', array_filter($query, is_string(...)));
     }
 
     private function validateCustomer(

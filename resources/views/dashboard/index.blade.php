@@ -150,7 +150,7 @@
                 <button type="submit"
                         class="btn btn-primary"
                         id="applyDashboardFilter">
-                    Terapkan
+                    Cari
                 </button>
             </footer>
         </form>

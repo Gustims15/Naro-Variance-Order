@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Support\CarModels;
 
+use App\Enums\ActivityEvent;
 use App\Enums\Permission;
 use App\Models\CarModel;
 use App\Models\Customer;
@@ -93,9 +94,11 @@ final class CarModelRegistration
                 function () use (
                     $customer,
                     $normalizedNames,
+                    $verifiedActor,
                 ): array {
                     $resolved = [];
                     $results = [];
+                    $registered = 0;
 
                     foreach ($normalizedNames as $name) {
                         $cacheKey = 'name:'.$name;
@@ -118,6 +121,7 @@ final class CarModelRegistration
                                 ]);
 
                                 $carModel->save();
+                                $registered++;
                             }
 
                             $resolved[$cacheKey] =
@@ -128,6 +132,11 @@ final class CarModelRegistration
                             'CarModelName' => $name,
                             'CarModelId' => $resolved[$cacheKey],
                         ];
+                    }
+
+                    if ($registered > 0) {
+                        $this->audit->record(ActivityEvent::CarModelsRegistered, $verifiedActor, (int) $customer->getKey(),
+                            after: ['RegisteredModels' => $registered]);
                     }
 
                     return $results;

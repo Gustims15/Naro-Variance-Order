@@ -14,9 +14,9 @@
         'delete' => 'Hapus Data',
     };
 @endphp
-<form method="post" action="{{ route('master-cv.commit', $draft) }}" class="cv-review-form" data-cv-fetch="commit" data-cv-review-title="{{ $action }}">
+<form method="post" action="{{ route('master-cv.commit', $draft) }}" class="review-modal-stack" data-cv-fetch="commit" data-cv-review-title="{{ $action }}">
     @csrf
-    <div class="modal-body cv-review-body">
+    <div class="modal-body review-modal-body">
         <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
         @if ($notice)
             <p class="customer-alert" role="status">{{ $notice }}</p>

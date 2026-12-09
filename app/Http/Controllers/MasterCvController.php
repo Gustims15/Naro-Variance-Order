@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\ActivityEvent;
 use App\Enums\CvOperation;
 use App\Enums\Permission;
 use App\Models\CvMapping;
 use App\Models\User;
+use App\Support\Audit\AuditService;
 use App\Support\Cv\CvChangeSet;
 use App\Support\Cv\CvPreview;
 use App\Support\Cv\CvPreviewChanged;
@@ -14,6 +16,7 @@ use App\Support\Cv\CvWorkbookReader;
 use App\Support\Cv\CvWorkflowStage;
 use App\Support\Cv\MasterCvManagement;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -35,6 +38,7 @@ class MasterCvController extends Controller
         private readonly CvWorkbookReader $reader,
         private readonly CvWorkbookLayout $layout,
         private readonly CvWorkflowStage $staging,
+        private readonly AuditService $audit,
     ) {}
 
     public function index(Request $request): View|JsonResponse|RedirectResponse
@@ -149,6 +153,17 @@ class MasterCvController extends Controller
     {
         Gate::authorize(Permission::ImportCv->value);
         abort_unless($this->writesEnabled(), 404);
+        try {
+            return $this->stageUpload($request);
+        } catch (ValidationException|QueryException $exception) {
+            $this->audit->record(ActivityEvent::CvImportFailed, $request->user());
+
+            throw $exception;
+        }
+    }
+
+    private function stageUpload(Request $request): JsonResponse
+    {
         $input = $request->validate([
             'file' => ['required', File::types(['xlsx', 'xls'])->max(8192), 'extensions:xlsx,xls'],
         ], [
@@ -217,7 +232,13 @@ class MasterCvController extends Controller
             if (! in_array($input['worksheet'], $state['layout']['sheets'], true)) {
                 throw ValidationException::withMessages(['worksheet' => 'Worksheet tidak ditemukan. Pilih worksheet yang tersedia di file Excel.']);
             }
-            $this->prepareWorkbook($state, $draft, $actor, $input);
+            try {
+                $this->prepareWorkbook($state, $draft, $actor, $input);
+            } catch (ValidationException|QueryException $exception) {
+                $this->audit->record(ActivityEvent::CvImportFailed, $actor);
+
+                throw $exception;
+            }
 
             return $state;
         });
@@ -271,11 +292,21 @@ class MasterCvController extends Controller
 
             $changeSet = $this->restoreInput($state['input']);
             try {
-                $version = $this->management->commit($actor, $changeSet, $input['confirmation']);
+                $version = $this->management->commit($actor, $changeSet, $input['confirmation'], importDraft: $state['kind'] === 'import' ? $draft : null);
             } catch (CvPreviewChanged $stale) {
                 $state['preview'] = $this->summarize($stale->preview);
 
+                if ($state['kind'] === 'import' && $stale->preview->errors !== []) {
+                    $this->audit->record(ActivityEvent::CvImportFailed, $actor);
+                }
+
                 return $this->reviewResponse($draft, $state, 'Mapping berubah sejak ditinjau. Periksa hasil terbaru dan konfirmasi kembali.');
+            } catch (ValidationException|QueryException $exception) {
+                if ($state['kind'] === 'import') {
+                    $this->audit->record(ActivityEvent::CvImportFailed, $actor);
+                }
+
+                throw $exception;
             }
 
             $state['step'] = 'committed';
@@ -334,7 +365,12 @@ class MasterCvController extends Controller
             throw ValidationException::withMessages(['product_column' => $exception->getMessage()]);
         }
 
-        $state = array_replace($state, $this->prepared($input, $this->management->preview($actor, $input)));
+        $preview = $this->management->preview($actor, $input);
+        if ($preview->errors !== []) {
+            $this->audit->record(ActivityEvent::CvImportFailed, $actor);
+        }
+
+        $state = array_replace($state, $this->prepared($input, $preview));
     }
 
     /** @return array<string, mixed> */

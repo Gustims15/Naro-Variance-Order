@@ -1,7 +1,7 @@
 @if ($state['step'] === 'layout')
-    <form method="post" action="{{ route('master-cv.layout', $draft) }}" class="cv-review-form" data-cv-fetch="layout">
+    <form method="post" action="{{ route('master-cv.layout', $draft) }}" class="review-modal-stack" data-cv-fetch="layout">
         @csrf
-        <div class="modal-body cv-review-body">
+        <div class="modal-body review-modal-body">
             <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
             <dl class="cv-file-details"><dt>Nama file</dt><dd>{{ $state['filename'] }}</dd></dl>
             <p class="form-note">Pilih worksheet, baris judul, dan kolom yang berisi Product No. serta CV.</p>
@@ -38,9 +38,9 @@
 @else
     @php($preview = $state['preview'])
     @php($changeCount = $preview['counts']['new'] + $preview['counts']['changed'] + $preview['counts']['deactivated'])
-    <form method="post" action="{{ route('master-cv.commit', $draft) }}" class="cv-review-form" data-cv-fetch="commit">
+    <form method="post" action="{{ route('master-cv.commit', $draft) }}" class="review-modal-stack" data-cv-fetch="commit">
         @csrf
-        <div class="modal-body cv-review-body">
+        <div class="modal-body review-modal-body">
             <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
             @if ($notice)
                 <p class="customer-alert" role="status">{{ $notice }}</p>

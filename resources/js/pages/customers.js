@@ -1,207 +1,84 @@
 export function initCustomersPage() {
     const page = document.getElementById('customersPage');
+    if (!page) return;
 
-    if (!page) {
-        return;
-    }
+    const formModal = page.querySelector('#customerFormModal');
+    const form = formModal.querySelector('form');
+    const title = formModal.querySelector('h2');
+    const { name, status, _method: method } = form.elements;
+    const confirmModal = page.querySelector('#customerConfirmModal');
+    const confirmForm = confirmModal.querySelector('form');
+    const confirmSubmit = confirmForm.querySelector('button[type="submit"]');
 
-    const addButton = document.getElementById('addCustomerButton');
-
-    const formModal = document.getElementById('customerFormModal');
-    const form = document.getElementById('customerForm');
-    const formTitle = document.getElementById('customerFormTitle');
-    const formMethod = document.getElementById('customerFormMethod');
-    const nameInput = document.getElementById('customerName');
-    const statusInput = document.getElementById('customerStatus');
-
-    const nameError = document.getElementById('customerNameError');
-    const statusError = document.getElementById('customerStatusError');
-
-    const statusModal = document.getElementById('customerStatusModal');
-    const statusForm = document.getElementById('customerStatusForm');
-    const nextStatus = document.getElementById('customerNextStatus');
-    const statusMessage = document.getElementById('customerStatusMessage');
-    const confirmStatus = document.getElementById('customerConfirmStatus');
-
-    if (
-        !formModal || !form || !formTitle ||
-        !formMethod || !nameInput || !statusInput ||
-        !statusModal || !statusForm || !nextStatus ||
-        !statusMessage || !confirmStatus
-    ) {
-        return;
-    }
-
-    function clearFieldError(input, error) {
+    function clearError(input) {
         input.classList.remove('customer-input-invalid');
         input.setAttribute('aria-invalid', 'false');
-
-        if (error) {
-            error.textContent = '';
-            error.hidden = true;
-        }
+        document.getElementById(input.getAttribute('aria-describedby')).hidden = true;
     }
 
-    function clearValidationErrors() {
-        clearFieldError(nameInput, nameError);
-        clearFieldError(statusInput, statusError);
+    name.addEventListener('input', () => clearError(name));
+    status.addEventListener('change', () => clearError(status));
+
+    function configureForm(updateUrl) {
+        title.textContent = updateUrl ? 'Edit Customer' : 'Tambah Customer';
+        form.action = updateUrl || form.dataset.storeUrl;
+        method.disabled = !updateUrl;
     }
 
-    nameInput.addEventListener('input', () => {
-        clearFieldError(nameInput, nameError);
+    page.querySelectorAll('[data-open-modal="customerFormModal"]').forEach(button => {
+        button.addEventListener('click', () => {
+            configureForm(button.dataset.updateUrl);
+            name.value = button.dataset.customerName ?? '';
+            status.value = button.dataset.customerStatus ?? 'active';
+            clearError(name);
+            clearError(status);
+        }, { capture: true });
     });
 
-    statusInput.addEventListener('change', () => {
-        clearFieldError(statusInput, statusError);
+    page.querySelectorAll('[data-open-modal="customerConfirmModal"]').forEach(button => {
+        button.addEventListener('click', () => {
+            const { confirmUrl, nextStatus, customerName } = button.dataset;
+            const deleting = nextStatus === undefined;
+            const verb = deleting ? 'menghapus' : (nextStatus === 'active' ? 'mengaktifkan' : 'menonaktifkan');
+
+            confirmForm.action = confirmUrl;
+            confirmForm.elements._method.value = deleting ? 'DELETE' : 'PATCH';
+            confirmForm.elements.status.disabled = deleting;
+            confirmForm.elements.status.value = nextStatus ?? '';
+            confirmModal.querySelector('h2').textContent = deleting ? 'Hapus Customer' : 'Ubah Status Customer';
+            confirmModal.querySelector('#customerConfirmMessage').textContent =
+                `Apakah Anda yakin ingin ${verb} Customer "${customerName}"?`;
+            confirmSubmit.textContent = deleting ? 'Hapus' : 'Konfirmasi';
+            confirmSubmit.classList.toggle('btn-danger', deleting);
+            confirmSubmit.classList.toggle('btn-primary', !deleting);
+            confirmSubmit.disabled = false;
+        }, { capture: true });
     });
 
-    function openCustomerModal() {
-        if (!formModal.open) {
-            formModal.showModal();
-        }
-
-        if (nameInput.getAttribute('aria-invalid') === 'true') {
-            nameInput.focus();
-        } else if (
-            statusInput.getAttribute('aria-invalid') === 'true'
-        ) {
-            statusInput.focus();
-        } else {
-            nameInput.focus();
-        }
-    }
-
-    addButton?.addEventListener('click', () => {
-        form.reset();
-        clearValidationErrors();
-
-        formTitle.textContent = 'Tambah Customer';
-        form.action = form.dataset.storeUrl;
-
-        formMethod.disabled = true;
-
-        nameInput.value = '';
-        statusInput.value = 'active';
-
-        openCustomerModal();
-    });
-
-    page.addEventListener('click', (event) => {
-        const editButton = event.target.closest(
-            '[data-edit-customer]'
-        );
-
-        const statusButton = event.target.closest(
-            '[data-toggle-customer]'
-        );
-
-        if (editButton) {
-            form.reset();
-            clearValidationErrors();
-
-            formTitle.textContent = 'Edit Customer';
-            form.action = editButton.dataset.updateUrl;
-
-            formMethod.value = 'PUT';
-            formMethod.disabled = false;
-
-            nameInput.value = editButton.dataset.customerName;
-            statusInput.value = editButton.dataset.customerStatus;
-
-            openCustomerModal();
-
-            return;
-        }
-
-        if (statusButton) {
-            const customerName = statusButton.dataset.customerName;
-            const targetStatus = statusButton.dataset.nextStatus;
-
-            const action = targetStatus === 'active'
-                ? 'mengaktifkan'
-                : 'menonaktifkan';
-
-            statusForm.action = statusButton.dataset.statusUrl;
-            nextStatus.value = targetStatus;
-
-            statusMessage.textContent =
-                `Apakah Anda yakin ingin ${action} Customer "${customerName}"?`;
-
-            confirmStatus.disabled = false;
-
-            if (!statusModal.open) {
-                statusModal.showModal();
-            }
-        }
-    });
-
-    function protectSubmission(targetForm) {
-        const submit = targetForm.querySelector(
-            'button[type="submit"]'
-        );
-
-        if (!submit) {
-            return;
-        }
-
-        const originalLabel = submit.textContent;
-
-        targetForm.addEventListener('submit', (event) => {
+    for (const target of [form, confirmForm]) {
+        const submit = target.querySelector('button[type="submit"]');
+        let label = submit.textContent;
+        target.addEventListener('submit', event => {
             if (submit.disabled) {
                 event.preventDefault();
                 return;
             }
-
+            label = submit.textContent;
             submit.disabled = true;
             submit.textContent = 'Memproses...';
-
-            targetForm.setAttribute('aria-busy', 'true');
+            target.setAttribute('aria-busy', 'true');
         });
-
-        window.addEventListener('pageshow', () => {
-            submit.disabled = targetForm === statusForm
-                && !statusModal.open;
-
-            submit.textContent = originalLabel;
-
-            targetForm.removeAttribute('aria-busy');
+        window.addEventListener('pageshow', event => {
+            if (!event.persisted) return;
+            submit.disabled = target === confirmForm && !confirmModal.open;
+            submit.textContent = label;
+            target.removeAttribute('aria-busy');
         });
     }
 
-    protectSubmission(form);
-    protectSubmission(statusForm);
-
-    function recoverValidationModal() {
-        const recoveryMode = form.dataset.recoveryMode;
-
-        if (recoveryMode === 'create') {
-            formTitle.textContent = 'Tambah Customer';
-            form.action = form.dataset.storeUrl;
-
-            formMethod.disabled = true;
-
-            openCustomerModal();
-
-        } else if (recoveryMode === 'edit') {
-            const customerId = form.dataset.recoveryCustomerId;
-            const updateUrl = form.dataset.recoveryUpdateUrl;
-
-            if (!customerId || !updateUrl) {
-                return;
-            }
-
-            formTitle.textContent = 'Edit Customer';
-            form.action = updateUrl;
-
-            formMethod.value = 'PUT';
-            formMethod.disabled = false;
-
-            openCustomerModal();
-        }
-
-        // Recovery hanya dijalankan satu kali.
-        form.dataset.recoveryMode = '';
+    if (form.dataset.recoveryMode) {
+        configureForm(form.dataset.recoveryUpdateUrl);
+        formModal.showModal();
+        (form.querySelector('[aria-invalid="true"]') ?? name).focus();
     }
-
-    recoverValidationModal();
 }

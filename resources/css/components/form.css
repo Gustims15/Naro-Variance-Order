@@ -30,6 +30,35 @@
     border-color: var(--accent);
 }
 
+.password-toggle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.password-toggle:hover {
+    background: var(--background);
+}
+
+.password-toggle svg {
+    width: 20px;
+    height: 20px;
+    pointer-events: none;
+}
+
+.password-toggle[aria-pressed="false"] .password-toggle-eye-off,
+.password-toggle[aria-pressed="true"] .password-toggle-eye {
+    display: none;
+}
+
 .form-actions {
     display: flex;
     justify-content: center;
@@ -95,4 +124,84 @@
     .form-grid {
         grid-template-columns: 1fr;
     }
+}
+.review-modal {
+    width: min(var(--review-modal-width, 620px), calc(100% - 28px));
+    overflow: hidden;
+}
+
+.review-modal[open],
+.review-modal-stack {
+    display: flex;
+    flex-direction: column;
+}
+
+.review-modal .modal-header,
+.review-modal .modal-footer {
+    flex: none;
+}
+
+.review-modal-stack,
+.review-modal-body {
+    min-height: 0;
+}
+
+.review-modal-body {
+    overflow: auto;
+    overscroll-behavior: contain;
+    align-content: start;
+    grid-auto-rows: max-content;
+    gap: 10px;
+}
+
+.review-modal .modal-footer {
+    flex-wrap: wrap;
+}
+
+.activity-detail-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.activity-detail-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.activity-detail-user > div {
+    display: grid;
+}
+
+.activity-detail-user > div > span,
+.activity-detail-grid dt {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.activity-detail-grid {
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    text-align: left;
+}
+
+.activity-detail-grid .field {
+    gap: 2px;
+}
+
+.activity-detail-grid dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.activity-detail-section-title {
+    font-size: 14px;
 }

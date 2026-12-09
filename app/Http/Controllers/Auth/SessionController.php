@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Enums\ActivityEvent;
 use App\Enums\Permission;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\Audit\AuditService;
 use App\Support\Auth\UserAccountInput;
 use Closure;
 use Illuminate\Http\JsonResponse;
@@ -18,26 +20,39 @@ use Illuminate\Validation\ValidationException;
 
 class SessionController extends Controller
 {
+    public function __construct(private readonly AuditService $audit) {}
+
     public function store(Request $request): RedirectResponse|Response|JsonResponse
     {
-        $credentials = $request->validate([
-            'nik' => UserAccountInput::identityRules()['nik'],
-            'password' => ['bail', 'required', 'string', function (string $attribute, mixed $value, Closure $fail): void {
-                if (strlen($value) > 72 || str_contains($value, "\0")) {
-                    $fail('Kredensial tidak valid.');
-                }
-            }],
-        ], [
-            'nik.required' => 'NIK wajib diisi.',
-            'password.required' => 'Password wajib diisi.',
-        ]);
-
-        $nik = $credentials['nik'];
         $ip = (string) $request->ip();
         $ipKey = 'login:ip:'.hash('sha256', $ip);
+        $seconds = max(1, config('auth.login_limits.decay_seconds'));
         if (RateLimiter::tooManyAttempts($ipKey, max(1, config('auth.login_limits.ip_attempts')))) {
-            return $this->throttled($request, $nik, RateLimiter::availableIn($ipKey));
+            $nik = $request->input('nik', '');
+
+            return $this->throttled($request, is_string($nik) ? substr($nik, 0, 50) : '', RateLimiter::availableIn($ipKey));
         }
+
+        try {
+            $credentials = $request->validate([
+                'nik' => UserAccountInput::identityRules()['nik'],
+                'password' => ['bail', 'required', 'string', function (string $attribute, mixed $value, Closure $fail): void {
+                    if (strlen($value) > 72 || str_contains($value, "\0")) {
+                        $fail('Kredensial tidak valid.');
+                    }
+                }],
+            ], [
+                'nik.required' => 'NIK wajib diisi.',
+                'password.required' => 'Password wajib diisi.',
+            ]);
+        } catch (ValidationException $exception) {
+            RateLimiter::hit($ipKey, $seconds);
+            $this->audit->record(ActivityEvent::LoginFailed, null, ip: $ip);
+
+            throw $exception;
+        }
+
+        $nik = $credentials['nik'];
 
         $canonicalNik = User::query()->where('Nik', $nik)->value('Nik');
         $credentialKey = 'login:nik:'.hash('sha256', ($canonicalNik ?? Str::lower($nik))."\0".$ip);
@@ -46,11 +61,21 @@ class SessionController extends Controller
         }
 
         if (! Auth::guard('web')->attempt(['Nik' => $nik, 'IsActive' => true, 'password' => $credentials['password']])) {
-            $seconds = max(1, config('auth.login_limits.decay_seconds'));
             RateLimiter::hit($credentialKey, $seconds);
             RateLimiter::hit($ipKey, $seconds);
 
+            $this->audit->record(ActivityEvent::LoginFailed, null, ip: $ip);
+
             throw ValidationException::withMessages(['nik' => 'NIK atau password tidak valid.']);
+        }
+
+        try {
+            $this->audit->record(ActivityEvent::Login, $request->user('web'), ip: $ip);
+        } catch (\Throwable $exception) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+
+            throw $exception;
         }
 
         RateLimiter::clear($credentialKey);
@@ -62,9 +87,11 @@ class SessionController extends Controller
 
     public function destroy(Request $request): RedirectResponse
     {
+        $actor = $request->user('web');
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        $this->audit->record(ActivityEvent::Logout, $actor, ip: $request->ip());
 
         return redirect()->route('login');
     }
@@ -93,6 +120,7 @@ class SessionController extends Controller
             'master-cv.index' => Permission::ViewMasterCv,
             'customers.index' => Permission::ManageCustomers,
             'users.index' => Permission::ManageUsers,
+            'activity-logs.index' => Permission::ViewActivityLogs,
             'profile.password' => null,
         ];
 

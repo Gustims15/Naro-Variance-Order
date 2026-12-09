@@ -2,6 +2,7 @@
 
 namespace App\Support\Auth;
 
+use App\Enums\ActivityEvent;
 use App\Enums\UserRole;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
@@ -37,7 +38,10 @@ final class UserAccounts
             $role = UserRole::from($input['role']);
             Gate::forUser($actor)->authorize('create', [User::class, $role]);
 
-            return $this->insert($input, $role, (bool) $input['is_active']);
+            $user = $this->insert($input, $role, (bool) $input['is_active']);
+            $this->audit->record(ActivityEvent::UserCreated, $actor, $user->Id, after: $user->getAttributes());
+
+            return $user;
         }));
     }
 
@@ -57,10 +61,13 @@ final class UserAccounts
             $this->ensureAllowedTransition($actor, $target, $role, $active);
             $this->ensureUniqueIdentity($input['username'], $input['nik'], $id);
 
+            $before = $target->getAttributes();
             $target->forceFill($this->identityAttributes($input) + [
                 'Role' => $role,
                 'IsActive' => $active,
             ])->save();
+
+            $this->recordChanges($actor, $target, $before, ActivityEvent::UserEdited, ActivityEvent::UserRoleChanged, ActivityEvent::UserStatusChanged);
         }));
     }
 
@@ -70,7 +77,9 @@ final class UserAccounts
             $target = User::query()->findOrFail($id);
             Gate::forUser($actor)->authorize('update', $target);
             $this->ensureAllowedTransition($actor, $target, $target->Role, $active);
+            $before = $target->getAttributes();
             $target->forceFill(['IsActive' => $active])->save();
+            $this->recordChanges($actor, $target, $before, ActivityEvent::UserStatusChanged);
         }));
     }
 
@@ -80,6 +89,7 @@ final class UserAccounts
             $target = User::query()->findOrFail($id);
             Gate::forUser($actor)->authorize('resetPassword', $target);
             $this->replacePassword($target, $password);
+            $this->audit->record(ActivityEvent::UserPasswordChanged, $actor, $target->Id);
         }));
     }
 
@@ -93,6 +103,7 @@ final class UserAccounts
             }
 
             $this->replacePassword($actor, $password);
+            $this->audit->record(ActivityEvent::UserPasswordChanged, $actor, $actor->Id);
 
             return $actor;
         }));
@@ -164,6 +175,20 @@ final class UserAccounts
             throw ValidationException::withMessages([
                 $active ? 'role' : 'is_active' => 'Minimal satu akun Super Admin harus tetap aktif.',
             ]);
+        }
+    }
+
+    /** @param array<string, mixed> $before */
+    private function recordChanges(User $actor, User $target, array $before, ActivityEvent ...$events): void
+    {
+        foreach ($events as $event) {
+            $changed = array_intersect_key($target->getChanges(), array_flip($event->fields()));
+            if ($event === ActivityEvent::UserEdited && array_key_exists('Nik', $target->getChanges())) {
+                $changed['NikChanged'] = true;
+            }
+            if ($changed !== []) {
+                $this->audit->record($event, $actor, $target->Id, array_intersect_key($before, $changed), $changed);
+            }
         }
     }
 

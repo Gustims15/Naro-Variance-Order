@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasBusinessColumns;
-use Database\Factories\VarianceDetailFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,8 +10,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class VarianceDetail extends Model
 {
     use HasBusinessColumns;
-
-    /** @use HasFactory<VarianceDetailFactory> */
     use HasFactory;
 
     protected $table = 'dbo.VarianceDetails';

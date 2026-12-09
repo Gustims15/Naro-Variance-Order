@@ -86,7 +86,7 @@ final class CvWorkbookLayout
         }
     }
 
-    private function checkArchive(string $path): void
+    public function checkArchive(string $path): void
     {
         $archive = new ZipArchive;
         if ($archive->open($path, ZipArchive::RDONLY) !== true) {

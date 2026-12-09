@@ -13,19 +13,6 @@
     margin-top: 12px;
 }
 
-.customer-status {
-    display: inline-block;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 2px 8px;
-    color: var(--text-secondary);
-}
-
-.customer-status[data-status="active"] {
-    color: var(--success);
-    border-color: currentColor;
-}
-
 .customer-actions {
     display: flex;
     align-items: center;

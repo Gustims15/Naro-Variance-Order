@@ -1,5 +1,6 @@
 import { initSidebar } from './components/sidebar';
 import { initModals } from './components/modal';
+import { initPopovers } from './components/popover';
 import { initProfileDropdown } from './components/profile';
 import { initDashboardPage } from './pages/dashboard';
 import { initImportPage } from './pages/import';
@@ -13,15 +14,15 @@ document.addEventListener('DOMContentLoaded', () => {
     initProfileDropdown();
     initDashboardPage();
     initModals();
+    initPopovers();
     initImportPage();
     initUsersPage();
     initMasterCvPage();
     initCustomersPage();
 
-    const password = document.getElementById('password');
-    const toggle = document.getElementById('passwordToggle');
-
-    if (password && toggle) {
+    document.querySelectorAll('[data-password-toggle]').forEach(toggle => {
+        const password = document.getElementById(toggle.getAttribute('aria-controls'));
+        if (!password) return;
 
         toggle.addEventListener('click', () => {
             const show = password.type === 'password';
@@ -32,7 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 String(show)
             );
         });
-    }
+    });
 
     const form = document.getElementById('loginForm');
 

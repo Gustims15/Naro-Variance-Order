@@ -21,6 +21,8 @@ class UserController extends Controller
 {
     private const array PUBLIC_COLUMNS = ['Id', 'User', 'Nik', 'FullName', 'Role', 'IsActive'];
 
+    private const array LIST_QUERY = ['search', 'role', 'status', 'page'];
+
     public function __construct(private readonly UserAccounts $accounts) {}
 
     public function index(Request $request): View|RedirectResponse
@@ -54,9 +56,12 @@ class UserController extends Controller
             $query->where('IsActive', $filters['status'] === 'active');
         }
 
+        $accounts = $query->orderBy('FullName')->orderBy('Id')->paginate(15)->appends($filters);
+
         return view('users.index', [
-            'accounts' => $query->orderBy('FullName')->orderBy('Id')->paginate(15)->appends($filters),
+            'accounts' => $accounts,
             'filters' => $filters,
+            'listQuery' => $filters + ($accounts->currentPage() > 1 ? ['page' => $accounts->currentPage()] : []),
             'roles' => $this->creatableRoles($actor),
         ]);
     }
@@ -78,28 +83,24 @@ class UserController extends Controller
         return redirect()->route('users.index')->with('status', 'Pengguna berhasil ditambahkan.');
     }
 
-    public function edit(Request $request, int $account): View
-    {
-        $target = $this->findPublicAccount($account);
-        Gate::authorize('update', $target);
-
-        return view('users.edit', [
-            'account' => $target,
-            'roles' => $this->creatableRoles($request->user('web')),
-        ]);
-    }
-
     public function update(Request $request, int $account): RedirectResponse
     {
         Gate::authorize('update', $this->findPublicAccount($account));
-        $input = $request->validate(UserAccountInput::identityRules() + [
-            'role' => ['sometimes', 'required', Rule::enum(UserRole::class)],
-            'is_active' => ['required', 'boolean'],
-        ]);
+        $listUrl = $this->listUrl($request);
+        try {
+            $input = $request->validate(UserAccountInput::identityRules() + [
+                'role' => ['sometimes', 'required', Rule::enum(UserRole::class)],
+                'is_active' => ['required', 'boolean'],
+            ]);
 
-        $this->accounts->update($request->user('web'), $account, $input);
+            $this->accounts->update($request->user('web'), $account, $input);
+        } catch (ValidationException $exception) {
+            $request->session()->flash('edit_user_account', $account);
 
-        return redirect()->route('users.edit', $account)->with('status', 'Data pengguna berhasil diperbarui.');
+            throw $exception->errorBag('editUser')->redirectTo($listUrl);
+        }
+
+        return redirect()->to($listUrl)->with('status', 'Data pengguna berhasil diperbarui.');
     }
 
     public function setStatus(Request $request, int $account): RedirectResponse
@@ -114,10 +115,17 @@ class UserController extends Controller
     public function resetPassword(Request $request, int $account): RedirectResponse
     {
         Gate::authorize('resetPassword', $this->findPublicAccount($account));
-        $input = $request->validate(['password' => UserAccountInput::passwordRules()]);
-        $this->accounts->resetPassword($request->user('web'), $account, $input['password']);
+        $listUrl = $this->listUrl($request);
+        try {
+            $input = $request->validateWithBag('resetUserPassword', ['password' => UserAccountInput::passwordRules()]);
+            $this->accounts->resetPassword($request->user('web'), $account, $input['password']);
+        } catch (ValidationException $exception) {
+            $request->session()->flash('reset_password_account', $account);
 
-        return redirect()->route('users.edit', $account)->with('status', 'Password berhasil direset. Sesi lama pengguna akan ditolak.');
+            throw $exception->errorBag('resetUserPassword')->redirectTo($listUrl);
+        }
+
+        return redirect()->to($listUrl)->with('status', 'Password berhasil direset. Sesi lama pengguna akan ditolak.');
     }
 
     public function password(Request $request): View
@@ -145,6 +153,13 @@ class UserController extends Controller
         $request->session()->put('password_hash_web', $guard->hashPasswordForCookie($updated->getAuthPassword()));
 
         return redirect()->route('profile.password')->with('status', 'Password berhasil diubah.');
+    }
+
+    private function listUrl(Request $request): string
+    {
+        $query = array_intersect_key($request->query(), array_flip(self::LIST_QUERY));
+
+        return route('users.index', array_filter($query, is_string(...)));
     }
 
     private function findPublicAccount(int $id): User

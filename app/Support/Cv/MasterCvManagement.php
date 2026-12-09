@@ -2,6 +2,7 @@
 
 namespace App\Support\Cv;
 
+use App\Enums\ActivityEvent;
 use App\Enums\CvOperation;
 use App\Enums\Permission;
 use App\Models\CvMapping;
@@ -37,13 +38,20 @@ final class MasterCvManagement
         });
     }
 
-    public function commit(User $actor, CvChangeSet $changeSet, string $confirmation): ?CvVersion
+    public function commit(User $actor, CvChangeSet $changeSet, string $confirmation, ?string $importDraft = null): ?CvVersion
     {
         $connection = (new CvVersion)->getConnection();
 
-        return $connection->transaction(function () use ($actor, $changeSet, $confirmation, $connection): ?CvVersion {
+        return $connection->transaction(function () use ($actor, $changeSet, $confirmation, $importDraft, $connection): ?CvVersion {
             CvVersionLock::acquire($connection, exclusive: true);
             $actor = $this->authorize($actor, $this->permission($changeSet), hold: true);
+            if ($changeSet->operation === CvOperation::Import && $importDraft !== null) {
+                $recorded = $this->audit->recordedOperation(ActivityEvent::CvImported, $actor, $importDraft);
+                if ($recorded !== null) {
+                    return $recorded->ReferenceId === null ? null : CvVersion::query()->findOrFail($recorded->ReferenceId);
+                }
+            }
+
             $latest = CvVersion::query()->orderByDesc('VersionNumber')->first();
             $preview = $this->buildPreview($connection, $actor, $changeSet, collectChanges: true);
 
@@ -56,12 +64,16 @@ final class MasterCvManagement
 
             if ($changeSet->operation !== CvOperation::Delete
                 && $preview->counts['new'] + $preview->counts['changed'] + $preview->counts['deactivated'] === 0) {
+                if ($changeSet->operation === CvOperation::Import) {
+                    $this->recordImport($actor, $preview, null, $importDraft);
+                }
+
                 return null;
             }
 
             $context = new AuditContext($actor->User);
 
-            return $this->audit->runWithContext($context, function () use ($connection, $changeSet, $preview, $latest, $context): CvVersion {
+            return $this->audit->runWithContext($context, function () use ($actor, $connection, $changeSet, $preview, $latest, $context, $importDraft): CvVersion {
                 $counts = $preview->counts;
                 $active = $connection->table('dbo.CvMappings')->whereNull('ToVersionId')->count();
                 $version = new CvVersion;
@@ -80,6 +92,12 @@ final class MasterCvManagement
                     'TotalActiveMappings' => $active + $counts['new'] - $counts['deactivated'],
                 ])->save();
 
+                if ($changeSet->operation === CvOperation::Import) {
+                    $this->recordImport($actor, $preview, $version->Id, $importDraft);
+                } else {
+                    $this->recordManualChange($actor, $changeSet, $preview, $version->Id);
+                }
+
                 if ($changeSet->operation !== CvOperation::Delete || $counts['deactivated'] === 1) {
                     $this->persistMappings($connection, $preview->changes, $version->Id, $context);
                 }
@@ -93,6 +111,48 @@ final class MasterCvManagement
                 return $version;
             });
         });
+    }
+
+    private function recordImport(User $actor, CvPreview $preview, ?int $versionId, ?string $importDraft): void
+    {
+        $this->audit->record(ActivityEvent::CvImported, $actor, $versionId, after: [
+            'Input' => $preview->inputRows,
+            'New' => $preview->counts['new'],
+            'Changed' => $preview->counts['changed'],
+            'Unchanged' => $preview->counts['unchanged'],
+            'Deactivated' => $preview->counts['deactivated'],
+            'Duplicates' => $preview->duplicates,
+        ], operationId: $importDraft);
+    }
+
+    private function recordManualChange(User $actor, CvChangeSet $changeSet, CvPreview $preview, int $versionId): void
+    {
+        $event = match ($changeSet->operation) {
+            CvOperation::Create => ActivityEvent::CvCreated,
+            CvOperation::Update, CvOperation::Correction, CvOperation::ProductCorrection => ActivityEvent::CvEdited,
+            CvOperation::Deactivation => ActivityEvent::CvDeactivated,
+            CvOperation::Reactivate => ActivityEvent::CvReactivated,
+            CvOperation::Delete => ActivityEvent::CvDeleted,
+            CvOperation::Import => throw new LogicException('Use the import summary for this operation.'),
+        };
+        $mappingId = $changeSet->expectedMappingId ?? $preview->changes[0]['mappingId'] ?? null;
+        $mapping = $mappingId === null ? null : CvMapping::query()->with('masterCv')->find($mappingId);
+        if ($mapping === null && $changeSet->operation === CvOperation::Reactivate) {
+            $mapping = $this->productMappings($changeSet->rows[0]['productNo'])->explicitlyInactive()->first();
+        }
+        $row = $changeSet->rows[array_key_last($changeSet->rows)];
+        $before = $mapping === null ? [] : [
+            'ProductNo' => $mapping->ProductNo,
+            'CvCode' => $mapping->masterCv->CvCode,
+            'IsActive' => $mapping->ToVersionId === null,
+        ];
+        $after = $event === ActivityEvent::CvDeleted ? [] : [
+            'ProductNo' => $row['productNo'],
+            'CvCode' => $row['cvCode'] ?? $mapping?->masterCv->CvCode,
+            'IsActive' => $row['cvCode'] !== null,
+        ];
+
+        $this->audit->record($event, $actor, $versionId, $before, $after);
     }
 
     public function mappingAtVersion(User $actor, string $productNo, int $versionNumber): ?CvMapping

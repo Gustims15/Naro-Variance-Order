@@ -17,12 +17,118 @@
 }
 
 .data-table th {
-    background: #f0f0f0;
+    background: #f8fafc;
+    color: var(--text-primary);
     font-weight: 600;
+}
+
+.data-table tbody tr:hover {
+    background: #f8fafc;
 }
 
 .data-table .empty-row {
     text-align: center;
     color: var(--text-secondary);
     padding: 32px 12px;
+}
+
+.customer-status {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #f8fafc;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+
+.customer-status[data-status="active"],
+.customer-status[data-status="completed"] {
+    color: var(--success);
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+}
+
+.customer-status[data-status="processing"] {
+    color: var(--accent);
+    background: #eff6ff;
+    border-color: #bfdbfe;
+}
+
+.customer-status[data-status="ready"] {
+    color: var(--warning);
+    background: #fffbeb;
+    border-color: #fde68a;
+}
+
+.customer-status[data-status="failed"] {
+    color: var(--danger);
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.action-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+}
+
+.action-icon-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.action-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 4px;
+    min-width: 176px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: 0 4px 12px rgb(20 35 55 / 12%);
+}
+
+.action-popover :is(a, button) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.action-popover-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+}
+
+.action-popover :is(a, button):is(:hover, :focus-visible) {
+    background: #f1f5f9;
+}
+
+.action-popover .action-popover-danger {
+    color: var(--danger);
+}
+
+.action-popover .action-popover-danger:is(:hover, :focus-visible) {
+    background: #fef2f2;
 }

@@ -23,7 +23,7 @@
                         <option value="inactive" @selected($status === 'inactive')>Nonaktif</option>
                         <option value="all" @selected($status === 'all')>Semua Status</option>
                     </select>
-                    <button type="submit" class="btn btn-primary">Terapkan</button>
+                    <button type="submit" class="btn btn-primary">Cari</button>
                     @if ($search !== '' || $status !== 'active')
                         <a href="{{ route('master-cv.index') }}" class="btn btn-secondary">Reset</a>
                     @endif
@@ -54,10 +54,10 @@
                                     <td>{{ ($mapping->UpdateDate ?? $mapping->RegisterDate)->setTimezone(config('app.timezone'))->format('d/m/Y H:i') }}</td>
                                     @if ($canManage)
                                         <td data-cv-mapping="{{ $mapping->Id }}" data-cv-product="{{ $mapping->ProductNo }}" data-cv-code="{{ $mapping->masterCv->CvCode }}">
-                                            <button type="button" class="btn btn-secondary cv-icon-button" popovertarget="cv-actions-{{ $mapping->Id }}" title="Aksi lainnya" aria-label="Aksi lainnya untuk {{ $mapping->ProductNo }}">
+                                            <button type="button" class="btn btn-secondary action-icon-btn" popovertarget="cv-actions-{{ $mapping->Id }}" title="Aksi lainnya" aria-label="Aksi lainnya untuk {{ $mapping->ProductNo }}">
                                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
                                             </button>
-                                            <div class="cv-action-popover" id="cv-actions-{{ $mapping->Id }}" popover>
+                                            <div class="action-popover" id="cv-actions-{{ $mapping->Id }}" popover>
                                                 @foreach (($active ? ['update' => 'Edit Data', 'DEACTIVATION' => 'Nonaktifkan'] : ['reactivate' => 'Aktifkan Kembali']) + ['delete' => 'Hapus Data'] as $operation => $label)
                                                     <button type="button" data-cv-operation="{{ $operation }}">{{ $label }}</button>
                                                 @endforeach
@@ -73,7 +73,7 @@
                         </tbody>
                     </table>
                 </div>
-                {{ $mappings->onEachSide(1)->links('master-cv.pagination') }}
+                {{ $mappings->onEachSide(1)->links('components.table-pagination', ['label' => 'Halaman daftar Master CV']) }}
             @endif
         </div>
     </section>

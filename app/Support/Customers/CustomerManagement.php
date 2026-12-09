@@ -2,6 +2,7 @@
 
 namespace App\Support\Customers;
 
+use App\Enums\ActivityEvent;
 use App\Enums\Permission;
 use App\Models\Customer;
 use App\Models\User;
@@ -24,7 +25,7 @@ final class CustomerManagement
         string $name,
         bool $isActive = true,
     ): Customer {
-        return $this->write($actor, function () use ($name, $isActive): Customer {
+        return $this->write($actor, function (User $verifiedActor) use ($name, $isActive): Customer {
             $customer = new Customer;
 
             $customer->forceFill([
@@ -33,6 +34,7 @@ final class CustomerManagement
             ]);
 
             $customer->save();
+            $this->audit->record(ActivityEvent::CustomerCreated, $verifiedActor, $customer->Id, after: $customer->getAttributes());
 
             return $customer;
         });
@@ -44,17 +46,20 @@ final class CustomerManagement
         string $name,
         bool $isActive,
     ): Customer {
-        return $this->write($actor, function () use ($customer, $name, $isActive): Customer {
+        return $this->write($actor, function (User $verifiedActor) use ($customer, $name, $isActive): Customer {
             $target = Customer::query()
+                ->notDeleted()
                 ->lockForUpdate()
                 ->findOrFail($customer->getKey());
 
+            $before = $target->getAttributes();
             $target->forceFill([
                 'CustomerName' => $name,
                 'IsActive' => $isActive,
             ]);
 
             $target->save();
+            $this->recordChanges($verifiedActor, $target, $before);
 
             return $target;
         });
@@ -65,19 +70,47 @@ final class CustomerManagement
         Customer $customer,
         bool $isActive,
     ): Customer {
-        return $this->write($actor, function () use ($customer, $isActive): Customer {
+        return $this->write($actor, function (User $verifiedActor) use ($customer, $isActive): Customer {
             $target = Customer::query()
+                ->notDeleted()
                 ->lockForUpdate()
                 ->findOrFail($customer->getKey());
 
+            $before = $target->getAttributes();
             $target->forceFill([
                 'IsActive' => $isActive,
             ]);
 
             $target->save();
+            $this->recordChanges($verifiedActor, $target, $before);
 
             return $target;
         });
+    }
+
+    public function delete(User $actor, Customer $customer): Customer
+    {
+        return $this->write($actor, function (User $verifiedActor) use ($customer): Customer {
+            Gate::forUser($verifiedActor)->authorize(Permission::DeleteCustomers->value);
+
+            $target = Customer::query()->notDeleted()->lockForUpdate()->findOrFail($customer->getKey());
+            $before = $target->getAttributes();
+            $target->forceFill(['IsDeleted' => true, 'IsActive' => false])->save();
+            $this->audit->record(ActivityEvent::CustomerDeleted, $verifiedActor, $target->Id, $before, $target->getAttributes());
+
+            return $target;
+        });
+    }
+
+    /** @param array<string, mixed> $before */
+    private function recordChanges(User $actor, Customer $customer, array $before): void
+    {
+        foreach ([ActivityEvent::CustomerEdited, ActivityEvent::CustomerStatusChanged] as $event) {
+            $changed = array_intersect_key($customer->getChanges(), array_flip($event->fields()));
+            if ($changed !== []) {
+                $this->audit->record($event, $actor, $customer->Id, array_intersect_key($before, $changed), $changed);
+            }
+        }
     }
 
     private function write(
@@ -95,7 +128,7 @@ final class CustomerManagement
 
                 return $this->audit->runWithContext(
                     new AuditContext($verifiedActor->User),
-                    $operation,
+                    fn (): Customer => $operation($verifiedActor),
                 );
             });
         } catch (QueryException $exception) {

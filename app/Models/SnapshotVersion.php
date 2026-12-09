@@ -3,7 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasBusinessColumns;
-use Database\Factories\SnapshotVersionFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,8 +12,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SnapshotVersion extends Model
 {
     use HasBusinessColumns;
-
-    /** @use HasFactory<SnapshotVersionFactory> */
     use HasFactory;
 
     protected $table = 'dbo.SnapshotVersions';
@@ -30,6 +28,9 @@ class SnapshotVersion extends Model
             'ReceivedDate' => 'immutable_date',
             'ActualUntilDate' => 'immutable_date',
             'IsActive' => 'boolean',
+            'IsDeleted' => 'boolean',
+            'DeletedAt' => 'immutable_datetime',
+            'DeletedBy' => 'integer',
         ];
     }
 
@@ -61,6 +62,22 @@ class SnapshotVersion extends Model
     public function worksheets(): HasMany
     {
         return $this->hasMany(SnapshotWorksheet::class, 'SnapshotVersionId', 'Id');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'DeletedBy', 'Id');
+    }
+
+    public function scopeNotDeleted(Builder $query): void
+    {
+        $query->where('IsDeleted', false);
+    }
+
+    public function scopeActiveOperational(Builder $query): void
+    {
+        $query->where('IsDeleted', false)->where('IsActive', true);
     }
 
     /** @return HasMany<VarianceRun, $this> */

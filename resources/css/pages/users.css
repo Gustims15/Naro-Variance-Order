@@ -21,20 +21,259 @@
     max-width: 160px;
 }
 
-.users-summary {
-    font-size: 12px;
-    color: var(--text-secondary);
-    margin-top: 10px;
+.user-directory-heading {
+    padding-block: 16px;
 }
 
-.users-actions {
+.user-directory-heading h1 {
+    color: var(--primary);
+    font-size: 20px;
+    font-weight: 650;
+}
+
+.user-add-button,
+.user-icon-button {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.user-add-button svg,
+.user-icon-button svg,
+.user-section-title svg {
+    width: 16px;
+    height: 16px;
+}
+
+.user-directory-body,
+.user-form-body {
+    display: grid;
+    gap: 16px;
+}
+
+.user-directory-body {
+    container: user-directory / inline-size;
+}
+
+.user-directory-filters {
+    display: grid;
+    grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(120px, 1fr)) auto;
+    align-items: end;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--layout-border);
+    border-radius: var(--radius);
+    background: #f8fafc;
+}
+
+.user-filter-actions,
+.user-account-badges {
+    display: flex;
+    align-items: center;
     flex-wrap: wrap;
+    gap: 8px;
+}
+
+.user-directory-table {
+    border: 1px solid var(--layout-border);
+    border-radius: var(--radius);
+}
+
+.user-directory-table tbody th {
+    background: transparent;
+}
+
+.user-directory-table tbody tr:last-child > * {
+    border-bottom: 0;
+}
+
+.user-account-identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.user-account-initial {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: #e8eef6;
+    color: var(--primary);
+    font-weight: 650;
+}
+
+.user-account-identity strong,
+.user-account-identity div > span {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.user-account-identity div > span {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.user-account-badges .customer-status {
+    border-radius: 999px;
+}
+
+.user-role-badge[data-role="SuperAdmin"],
+.user-role-badge[data-role="Admin"] {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: var(--primary);
+}
+
+.user-profile-header {
+    flex: none;
+    border-bottom: 1px solid var(--layout-border);
+    background: #f8fafc;
+}
+
+.user-profile-details {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    min-width: 0;
+}
+
+.user-profile-header .user-account-initial {
+    flex-basis: 44px;
+    height: 44px;
+    font-size: 17px;
+}
+
+.user-create-modal .user-form-body,
+.user-edit-modal .user-form-body {
+    padding: clamp(16px, 3vw, 24px);
+    gap: 20px;
+}
+
+.user-form-section {
+    display: grid;
+    gap: 12px;
+}
+
+.user-form-section + .user-form-section {
+    border-top: 1px solid var(--layout-border);
+    padding-top: 16px;
+}
+
+.user-form-full {
+    grid-column: 1 / -1;
+}
+
+.user-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.user-create-modal,
+.user-edit-modal {
+    --review-modal-width: 780px;
+}
+
+.user-reset-modal {
+    --review-modal-width: 560px;
+}
+
+.user-modal-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.user-modal-heading p,
+.user-reset-account span {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.user-modal-icon {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border-radius: var(--radius);
+    background: #e8eef6;
+    color: var(--primary);
+}
+
+.user-modal-icon svg {
+    width: 21px;
+    height: 21px;
+}
+
+.user-password-grid .field {
+    align-content: end;
+}
+
+.user-password-control {
+    position: relative;
+    min-width: 0;
+}
+
+.user-password-control input {
+    height: 40px;
+    padding-inline-end: 46px;
+}
+
+.user-password-control .password-toggle {
+    position: absolute;
+    inset-inline-end: 3px;
+    inset-block-start: 3px;
+    width: 36px;
+    height: 34px;
+}
+
+.user-reset-account,
+.user-security-note {
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    background: #f1f5f9;
+    color: var(--primary);
+    overflow-wrap: anywhere;
+}
+
+.user-reset-account {
+    display: grid;
+}
+
+@container user-directory (max-width: 650px) {
+    .user-directory-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .user-directory-filters > :first-child {
+        grid-column: 1 / -1;
+    }
+}
+
+@container user-directory (max-width: 440px) {
+    .user-directory-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .user-directory-table .data-table {
+        min-width: 520px;
+    }
 }
 
 .users-errors {
+    margin: 0;
     color: var(--danger);
     padding-inline-start: 1.25rem;
 }

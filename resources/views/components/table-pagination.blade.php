@@ -1,4 +1,4 @@
-<nav class="customers-pagination" aria-label="Halaman daftar Master CV">
+<nav class="customers-pagination" aria-label="{{ $label }}">
     <p role="status">
         @if ($paginator->isNotEmpty())
             Menampilkan {{ number_format($paginator->firstItem(), 0, ',', '.') }}–{{ number_format($paginator->lastItem(), 0, ',', '.') }} dari {{ number_format($paginator->total(), 0, ',', '.') }} data

@@ -43,22 +43,6 @@ export function initMasterCvPage() {
         configure();
     }
 
-    page.addEventListener('toggle', event => {
-        const popover = event.target;
-        if (event.newState !== 'open' || !popover.matches('.cv-action-popover')) return;
-        const anchor = popover.previousElementSibling.getBoundingClientRect();
-        const { width, height } = popover.getBoundingClientRect();
-        popover.style.left = Math.max(8, anchor.right - width) + 'px';
-        popover.style.top = (anchor.bottom + height + 8 <= window.innerHeight
-            ? anchor.bottom + 4 : Math.max(8, anchor.top - height - 4)) + 'px';
-    }, true);
-    function dismissPopover(event) {
-        const open = page.querySelector('.cv-action-popover:popover-open');
-        if (open && (!(event.target instanceof Node) || !open.contains(event.target))) open.hidePopover();
-    }
-    window.addEventListener('resize', dismissPopover);
-    window.addEventListener('scroll', dismissPopover, { capture: true, passive: true });
-
     initCvWorkflow(page, manual);
 }
 

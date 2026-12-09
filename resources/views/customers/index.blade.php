@@ -53,7 +53,7 @@
             @if ($canManage)
                 <button type="button"
                         class="btn btn-primary"
-                        id="addCustomerButton">
+                        data-open-modal="customerFormModal">
                     Tambah Customer
                 </button>
             @endif
@@ -163,7 +163,7 @@
                         </tr>
                     </thead>
 
-                    <tbody id="customerRows">
+                    <tbody>
 
                         @forelse ($customers as $customer)
 
@@ -187,30 +187,50 @@
 
                                 @if ($canManage)
                                     <td>
-                                        <div class="customer-actions">
+                                        <button type="button" class="btn btn-secondary action-icon-btn"
+                                                popovertarget="customer-actions-{{ $customer->Id }}"
+                                                aria-label="Aksi untuk {{ $customer->CustomerName }}">
+                                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+                                                <circle cx="5" cy="12" r="1.75"/>
+                                                <circle cx="12" cy="12" r="1.75"/>
+                                                <circle cx="19" cy="12" r="1.75"/>
+                                            </svg>
+                                        </button>
+                                        <div class="action-popover" id="customer-actions-{{ $customer->Id }}" popover>
 
                                             <button type="button"
-                                                    class="btn btn-secondary"
-                                                    data-edit-customer
-                                                    data-customer-id="{{ $customer->Id }}"
+                                                    data-open-modal="customerFormModal"
                                                     data-customer-name="{{ $customer->CustomerName }}"
                                                     data-customer-status="{{ $customer->IsActive ? 'active' : 'inactive' }}"
-                                                    data-update-url="{{ route('customers.update', $customer) }}">
+                                                    data-update-url="{{ route('customers.update', ['customer' => $customer] + $listQuery) }}">
+                                                <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                    <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z"/>
+                                                </svg>
                                                 Edit
                                             </button>
 
                                             <button type="button"
-                                                    class="btn btn-secondary"
-                                                    data-toggle-customer
-                                                    data-customer-id="{{ $customer->Id }}"
+                                                    data-open-modal="customerConfirmModal"
                                                     data-customer-name="{{ $customer->CustomerName }}"
                                                     data-next-status="{{ $customer->IsActive ? 'inactive' : 'active' }}"
-                                                    data-status-url="{{ route('customers.status', $customer) }}">
-
+                                                    data-confirm-url="{{ route('customers.status', ['customer' => $customer] + $listQuery) }}">
+                                                <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                    <circle cx="12" cy="12" r="8"/>
+                                                    <path d="{{ $customer->IsActive ? 'M8 12h8' : 'm8 12 3 3 5-6' }}"/>
+                                                </svg>
                                                 {{ $customer->IsActive ? 'Nonaktifkan' : 'Aktifkan' }}
-
                                             </button>
-
+                                            @can(\App\Enums\Permission::DeleteCustomers->value)
+                                                <button type="button" class="action-popover-danger"
+                                                        data-open-modal="customerConfirmModal"
+                                                        data-customer-name="{{ $customer->CustomerName }}"
+                                                        data-confirm-url="{{ route('customers.destroy', ['customer' => $customer] + $listQuery) }}">
+                                                    <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                        <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 3v7m4-7v7"/>
+                                                    </svg>
+                                                    Hapus
+                                                </button>
+                                            @endcan
                                         </div>
                                     </td>
                                 @endif
@@ -236,62 +256,7 @@
                 </table>
             </div>
 
-            <div class="customers-pagination"
-                 role="group"
-                 aria-label="Pagination Customer">
-
-                <p id="customerPageSummary" role="status">
-
-                    @if ($customers->count() > 0)
-
-                        {{ $customers->firstItem() }}–{{ $customers->lastItem() }}
-                        dari {{ $customers->total() }} Customer
-
-                    @else
-
-                        0 Customer ditampilkan
-                        dari {{ $customers->total() }} Customer
-
-                    @endif
-
-                </p>
-
-                <div>
-
-                    @if ($customers->onFirstPage())
-
-                        <button type="button"
-                                class="btn btn-secondary"
-                                disabled>
-                            Sebelumnya
-                        </button>
-
-                    @else
-
-                        <a href="{{ $customers->previousPageUrl() }}"
-                           class="btn btn-secondary">
-                            Sebelumnya
-                        </a>
-
-                    @endif
-
-                    @if ($customers->hasMorePages())
-
-                        <a href="{{ $customers->nextPageUrl() }}"
-                           class="btn btn-secondary">
-                            Berikutnya
-                        </a>
-
-                    @else
-
-                        <button type="button"
-                                class="btn btn-secondary"
-                                disabled>
-                            Berikutnya
-                        </button>
-                    @endif
-                </div>
-            </div>
+            {{ $customers->onEachSide(1)->links('components.table-pagination', ['label' => 'Halaman daftar Customer']) }}
         </div>
     </section>
 
@@ -321,14 +286,12 @@
                     action="{{ route('customers.store') }}"
                     data-store-url="{{ route('customers.store') }}"
                     data-recovery-mode="{{ $canRecover ? $recoveryMode : '' }}"
-                    data-recovery-customer-id="{{ $recoveryCustomer?->Id ?? '' }}"
-                    data-recovery-update-url="{{ $recoveryCustomer ? route('customers.update', $recoveryCustomer) : '' }}">
+                    data-recovery-update-url="{{ $recoveryCustomer ? route('customers.update', ['customer' => $recoveryCustomer] + $listQuery) : '' }}">
 
                 @csrf
 
                 <input type="hidden"
                        name="_method"
-                       id="customerFormMethod"
                        value="PUT"
                        disabled>
 
@@ -415,13 +378,13 @@
         </dialog>
 
         <dialog class="modal"
-                id="customerStatusModal"
-                aria-labelledby="customerStatusTitle"
-                aria-describedby="customerStatusMessage">
+                id="customerConfirmModal"
+                aria-labelledby="customerConfirmTitle"
+                aria-describedby="customerConfirmMessage">
 
             <header class="modal-header">
 
-                <h2 id="customerStatusTitle">
+                <h2 id="customerConfirmTitle">
                     Ubah Status Customer
                 </h2>
 
@@ -433,18 +396,18 @@
                 </button>
             </header>
 
-            <form id="customerStatusForm" method="POST">
+            <form id="customerConfirmForm" method="POST">
 
                 @csrf
-                @method('PATCH')
+                <input type="hidden" name="_method">
 
                 <input type="hidden"
                        name="status"
-                       id="customerNextStatus">
+                       disabled>
 
                 <div class="modal-body">
 
-                    <p id="customerStatusMessage">
+                    <p id="customerConfirmMessage">
                         Konfirmasi perubahan status Customer.
                     </p>
 
@@ -461,7 +424,6 @@
 
                     <button type="submit"
                             class="btn btn-primary"
-                            id="customerConfirmStatus"
                             disabled>
                         Konfirmasi
                     </button>

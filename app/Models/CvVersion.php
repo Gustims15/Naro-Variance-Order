@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasBusinessColumns;
-use Database\Factories\CvVersionFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,8 +11,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class CvVersion extends Model
 {
     use HasBusinessColumns;
-
-    /** @use HasFactory<CvVersionFactory> */
     use HasFactory;
 
     protected $table = 'dbo.CvVersions';

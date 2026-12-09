@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\Queue\QueuedOperation;
+
 return [
 
     /*
@@ -41,6 +43,14 @@ return [
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
             'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            'after_commit' => false,
+        ],
+
+        'foundation' => [
+            'driver' => 'foundation-database',
+            'table' => 'dbo.jobs',
+            'queue' => QueuedOperation::QUEUE,
+            'retry_after' => QueuedOperation::RETRY_AFTER,
             'after_commit' => false,
         ],
 

@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Permission;
+use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\CarModelController;
 use App\Http\Controllers\CustomerController;
@@ -45,9 +46,13 @@ Route::middleware([
         ->can(Permission::ViewDashboard->value)
         ->name('car-models.index');
 
-    Route::get('/import-data', [ImportController::class, 'index'])
-        ->can(Permission::ImportOrders->value)
-        ->name('imports.index');
+    Route::prefix('import-data')->name('imports.')->can(Permission::ImportOrders->value)->group(function (): void {
+        Route::get('/', [ImportController::class, 'index'])->name('index');
+        Route::post('/', [ImportController::class, 'store'])->middleware('throttle:8,1')->name('store');
+        Route::post('/{batch}/confirm', [ImportController::class, 'confirm'])->where('batch', '[0-9]{1,10}')->name('confirm');
+        Route::delete('/{batch}', [ImportController::class, 'destroy'])->where('batch', '[0-9]{1,10}')->name('destroy');
+        Route::get('/{batch}/status', [ImportController::class, 'status'])->where('batch', '[0-9]{1,10}')->name('status');
+    });
 
     Route::prefix('master-cv')->name('master-cv.')->can(Permission::ViewMasterCv->value)->group(function (): void {
         Route::get('/', [MasterCvController::class, 'index'])->name('index');
@@ -76,6 +81,11 @@ Route::middleware([
             Route::patch('/{customer}/status', [CustomerController::class, 'setStatus'])
                 ->whereNumber('customer')
                 ->name('status');
+
+            Route::delete('/{customer}', [CustomerController::class, 'destroy'])
+                ->whereNumber('customer')
+                ->can(Permission::DeleteCustomers->value)
+                ->name('destroy');
         });
 
     Route::middleware('can:'.Permission::ManageUsers->value)
@@ -88,10 +98,6 @@ Route::middleware([
 
             Route::post('/', [UserController::class, 'store'])
                 ->name('store');
-
-            Route::get('/{account}/edit', [UserController::class, 'edit'])
-                ->whereNumber('account')
-                ->name('edit');
 
             Route::put('/{account}', [UserController::class, 'update'])
                 ->whereNumber('account')
@@ -106,6 +112,11 @@ Route::middleware([
                 ->middleware('throttle:5,1')
                 ->name('password');
         });
+
+    Route::prefix('riwayat-aktivitas')->name('activity-logs.')->can(Permission::ViewActivityLogs->value)->group(function (): void {
+        Route::get('/', [ActivityLogController::class, 'index'])->name('index');
+        Route::get('/{activity}', [ActivityLogController::class, 'show'])->where('activity', '[0-9]{1,10}')->name('show');
+    });
 
     Route::get('/profil/password', [UserController::class, 'password'])
         ->name('profile.password');
