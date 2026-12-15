@@ -36,6 +36,8 @@ class BindUserAuditContext
         'users.status' => 'Ubah status pengguna',
         'users.password' => 'Atur ulang kata sandi pengguna',
         'profile.password.update' => 'Ubah kata sandi profil',
+        'exports.store' => 'Buat export laporan',
+        'exports.download' => 'Download export laporan',
     ];
 
     public function __construct(private readonly AuditService $audit) {}

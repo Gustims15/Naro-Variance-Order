@@ -9,6 +9,7 @@ use App\Models\ImportBatch;
 use App\Models\User;
 use App\Support\Cv\CvVersionLock;
 use App\Support\Queue\QueuedOperation;
+use App\Support\Variance\VarianceLock;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -35,6 +36,10 @@ final class CommitOrderImport extends QueuedOperation
     protected function lockDependencies(Connection $connection): void
     {
         CvVersionLock::acquire($connection, exclusive: false);
+        $customerId = ImportBatch::query()->where('UserId', $this->actorId)->whereKey($this->operationId)->value('CustomerId');
+        if ($customerId !== null) {
+            VarianceLock::acquire((int) $customerId);
+        }
     }
 
     protected function process(Model $operation, User $actor): array

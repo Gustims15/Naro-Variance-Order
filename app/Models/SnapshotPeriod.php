@@ -24,6 +24,9 @@ class SnapshotPeriod extends Model
             'EtdPort' => 'immutable_date',
             'SourceColumnNumber' => 'integer',
             'PeriodOrder' => 'integer',
+            'TimeChartMonth' => 'integer',
+            'TimeChartWeek' => 'integer',
+            'TimeChartYear' => 'integer',
         ];
     }
 

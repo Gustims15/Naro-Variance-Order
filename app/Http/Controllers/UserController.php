@@ -72,7 +72,7 @@ class UserController extends Controller
             'role' => ['required', Rule::enum(UserRole::class)],
             'is_active' => ['required', 'boolean'],
             'password' => UserAccountInput::passwordRules(),
-        ]);
+        ], UserAccountInput::passwordMessages());
 
         try {
             $this->accounts->create($request->user('web'), $input);
@@ -117,7 +117,7 @@ class UserController extends Controller
         Gate::authorize('resetPassword', $this->findPublicAccount($account));
         $listUrl = $this->listUrl($request);
         try {
-            $input = $request->validateWithBag('resetUserPassword', ['password' => UserAccountInput::passwordRules()]);
+            $input = $request->validateWithBag('resetUserPassword', ['password' => UserAccountInput::passwordRules()], UserAccountInput::passwordMessages());
             $this->accounts->resetPassword($request->user('web'), $account, $input['password']);
         } catch (ValidationException $exception) {
             $request->session()->flash('reset_password_account', $account);
@@ -144,7 +144,7 @@ class UserController extends Controller
         $input = $request->validate([
             'current_password' => UserAccountInput::passwordRules(newPassword: false),
             'password' => UserAccountInput::passwordRules(),
-        ]);
+        ], UserAccountInput::passwordMessages());
         $updated = $this->accounts->changeOwnPassword($user, $input['current_password'], $input['password']);
 
         $guard = Auth::guard('web');

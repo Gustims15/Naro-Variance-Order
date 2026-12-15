@@ -1,22 +1,50 @@
+@can('select-export-filters')
 <dialog class="modal export-modal" id="exportModal" aria-labelledby="exportModalTitle">
     <header class="modal-header">
-        <h2 id="exportModalTitle">Export Laporan Excel</h2>
+        <div class="export-heading">
+            <span class="export-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h8M12 13v4"/></svg>
+            </span>
+            <div>
+                <p class="export-eyebrow">LAPORAN ORDER</p>
+                <h2 id="exportModalTitle">Export Laporan Excel</h2>
+                <p class="export-subtitle">Atur data dan periode untuk laporan Anda.</p>
+            </div>
+        </div>
         <button type="button" class="modal-close" data-close-modal aria-label="Tutup">&times;</button>
     </header>
 
-    <form id="dashboardExportForm" method="dialog" autocomplete="off">
+    <form id="dashboardExportForm" method="post" action="{{ route('exports.store') }}" autocomplete="off"
+          data-options-url="{{ route('exports.options') }}" data-base-url="{{ url('/exports') }}" data-user-id="{{ auth()->id() }}">
+        @csrf
         <div class="modal-body">
+            <fieldset id="exportInputs" class="export-inputs">
+            <fieldset class="export-group">
+            <legend>Data laporan</legend>
             <div class="form-grid export-grid">
                 <div class="field">
                     <label for="exportCustomer">Customer</label>
-                    <select class="form-control" id="exportCustomer" name="customer_id"></select>
+                    <div class="export-picker" id="exportCustomerPicker">
+                        <button type="button" class="form-control export-picker-trigger" id="exportCustomer"
+                                aria-expanded="false" aria-controls="exportCustomerPanel" aria-describedby="exportCustomerHint">
+                            <span data-picker-caption>Semua Customer</span>
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+                        </button>
+                        <div class="export-picker-panel" id="exportCustomerPanel" hidden>
+                            <input type="search" class="form-control" data-picker-search placeholder="Cari customer..." aria-label="Cari customer" autocomplete="off">
+                            <label class="export-picker-option export-picker-all"><input type="checkbox" data-picker-all checked> <span>Semua Customer</span></label>
+                            <button type="button" class="btn btn-secondary" data-picker-clear disabled>Hapus pilihan</button>
+                            <div class="export-picker-list" data-picker-list role="group" aria-label="Pilihan customer"></div>
+                            <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
+                        </div>
+                    </div>
+                    <small id="exportCustomerHint">Cari dan centang satu atau beberapa customer.</small>
                 </div>
                 <div class="field">
                     <label for="exportModelType">Model Type</label>
                     <select class="form-control"
                             id="exportModelType"
                             name="car_model_id"
-                            data-source-url="{{ route('car-models.index') }}"
                             aria-describedby="exportModelTypeStatus"
                             disabled>
                         <option value="all">Semua Model Type</option>
@@ -29,12 +57,37 @@
                         Belum ada Model Type yang tersedia.
                     </small>
                 </div>
+                <div class="field">
+                    <label for="exportFamily">Family</label>
+                    <div class="export-picker" id="exportFamilyPicker">
+                        <button type="button" class="form-control export-picker-trigger" id="exportFamily" disabled
+                                aria-expanded="false" aria-controls="exportFamilyPanel" aria-describedby="exportFamilyEmpty">
+                            <span data-picker-caption>Semua Family</span>
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+                        </button>
+                        <div class="export-picker-panel" id="exportFamilyPanel" hidden>
+                            <input type="search" class="form-control" data-picker-search placeholder="Cari Family..." aria-label="Cari Family" autocomplete="off">
+                            <label class="export-picker-option export-picker-all"><input type="checkbox" data-picker-all checked> <span>Semua Family</span></label>
+                            <button type="button" class="btn btn-secondary" data-picker-clear disabled>Hapus pilihan</button>
+                            <div class="export-picker-list" data-picker-list role="group" aria-label="Pilihan Family"></div>
+                            <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
+                        </div>
+                    </div>
+                    <p class="form-note" id="exportFamilyEmpty">Family mengikuti Customer, Model Type, dan periode.</p>
+                </div>
             </div>
+            </fieldset>
 
             <fieldset class="export-group">
+                <legend>Jenis Laporan</legend>
+                <div class="export-options export-cycle-options">
+                    <label><input type="radio" name="report_period" value="weekly" checked> Weekly Report</label>
+                    <label><input type="radio" name="report_period" value="monthly"> Monthly Report</label>
+                </div>
+            </fieldset>
+
+            <fieldset class="export-group" id="weeklyPeriodFilters">
                 <legend>Periode Data</legend>
-                <p class="form-note" id="exportPeriodContext"></p>
-                <input type="hidden" id="exportPeriod" name="period_id" disabled>
                 <div class="form-grid export-grid">
                     <div class="field">
                         <label for="exportStartDate">Periode Awal</label>
@@ -47,9 +100,35 @@
                 </div>
             </fieldset>
 
-            <fieldset class="export-group">
+            <fieldset class="export-group" id="monthlyPeriodFilters" hidden disabled>
+                <legend>Periode Laporan</legend>
+                <div class="form-grid export-grid">
+                    <div class="field">
+                        <label for="exportTimeChartYear">Tahun</label>
+                        <select class="form-control" id="exportTimeChartYear" name="time_chart_year" required disabled>
+                            <option value="">Pilih tahun</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="exportTimeChartMonth">Bulan</label>
+                        <select class="form-control" id="exportTimeChartMonth" name="time_chart_month" required disabled>
+                            <option value="">Pilih bulan</option>
+                        </select>
+                    </div>
+                </div>
+            </fieldset>
+
+            <fieldset class="export-group" id="weeklyReportType">
+                <legend id="exportReportTypeTitle">Tipe Laporan</legend>
+                <select class="form-control" id="exportReportType" name="report_type" aria-labelledby="exportReportTypeTitle">
+                    <option value="ORDER">Rekap Order</option>
+                    <option value="ORDER_VARIANCE">Rekap Order + Variance</option>
+                </select>
+            </fieldset>
+
+            <fieldset class="export-group" id="weeklyExportMode">
                 <legend>Jenis Export</legend>
-                <div class="export-options">
+                <div class="export-options export-mode-options">
                     <label><input type="radio" name="export_mode" value="all" checked> Semua Product No.</label>
                     <label><input type="radio" name="export_mode" value="products"> Pilih Product No tertentu</label>
                     <label><input type="radio" name="export_mode" value="cv"> Berdasarkan CV</label>
@@ -58,7 +137,7 @@
 
             <fieldset class="export-group" id="exportProductMode" hidden disabled>
                 <legend>Pemilihan Product No</legend>
-                <div class="export-options">
+                <div class="export-options export-selection-options">
                     <label><input type="radio" name="product_selection" value="list" checked> Daftar produk</label>
                     <label><input type="radio" name="product_selection" value="paste"> Paste Product No</label>
                 </div>
@@ -73,6 +152,7 @@
                         <button type="button" class="btn btn-secondary" id="exportClearProducts" disabled>Hapus pilihan</button>
                     </div>
                     <p class="form-note" id="exportProductState" role="status">Daftar produk belum tersedia.</p>
+                    <div class="export-options" id="exportProductResults"></div>
                     <div class="export-actions" role="group" aria-label="Halaman hasil produk">
                         <button type="button" class="btn btn-secondary" id="exportProductsPrevious" disabled>Sebelumnya</button>
                         <button type="button" class="btn btn-secondary" id="exportProductsNext" disabled>Berikutnya</button>
@@ -92,7 +172,7 @@
                         <p role="status" id="exportPasteCounts">Total input 0 · Product No unik 0 · Duplikasi 0</p>
                         <button type="button" class="btn btn-secondary" id="exportResetPaste" disabled>Reset</button>
                     </div>
-                    <p class="form-note">Belum Divalidasi</p>
+                    <p class="form-note">Product No divalidasi saat permintaan dikirim.</p>
                     <ul class="export-codes" id="exportParsedCodes" aria-label="Product No hasil parsing" hidden></ul>
                     <div class="export-actions" id="exportParsedPagination" role="group" aria-label="Halaman hasil parsing" hidden>
                         <p id="exportParsedRange" role="status"></p>
@@ -103,32 +183,36 @@
             </fieldset>
 
             <fieldset class="export-group" id="exportCvMode" hidden disabled>
-                <legend>Berdasarkan CV</legend>
+                <legend id="exportCvTitle">Berdasarkan CV</legend>
                 <div class="field">
                     <label for="exportCv">CV</label>
-                    <select class="form-control" id="exportCv" name="cv_id" disabled aria-describedby="exportCvEmpty">
-                        <option value="">Belum ada data CV</option>
-                    </select>
-                    <p class="form-note" id="exportCvEmpty">Pilihan CV akan tersedia setelah Master CV terhubung.</p>
+                    <div class="export-picker" id="exportCvPicker">
+                        <button type="button" class="form-control export-picker-trigger" id="exportCv" disabled
+                                aria-expanded="false" aria-controls="exportCvPanel" aria-describedby="exportCvEmpty">
+                            <span data-picker-caption aria-live="polite">0 CV dipilih</span>
+                            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
+                        </button>
+                        <div class="export-picker-panel" id="exportCvPanel" hidden>
+                            <input type="search" class="form-control" data-picker-search placeholder="Cari CV..." aria-label="Cari CV" autocomplete="off">
+                            <label class="export-picker-option export-picker-all"><input type="checkbox" data-picker-all> <span>Pilih semua CV</span></label>
+                            <button type="button" class="btn btn-secondary" data-picker-clear disabled>Hapus pilihan</button>
+                            <div class="export-picker-list" data-picker-list role="group" aria-label="Pilihan CV"></div>
+                            <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
+                        </div>
+                    </div>
+                    <p class="form-note" id="exportCvEmpty">CV mengikuti data masing-masing snapshot.</p>
                 </div>
             </fieldset>
 
-            <section class="export-summary" aria-labelledby="exportSummaryTitle">
-                <h3 id="exportSummaryTitle">Ringkasan Export</h3>
-                <dl>
-                    <dt>Customer</dt><dd id="exportSummaryCustomer"></dd>
-                    <dt>Model Type</dt><dd id="exportSummaryModel"></dd>
-                    <dt>Periode Data</dt><dd id="exportSummaryPeriod"></dd>
-                    <dt>Jenis Export</dt><dd id="exportSummaryMode"></dd>
-                    <dt>Product No dimasukkan</dt><dd id="exportSummaryCodes">0</dd>
-                </dl>
-                <p class="form-note" id="exportUnavailable">Export Excel belum tersedia. Backend export belum terhubung.</p>
-            </section>
+            </fieldset>
+
         </div>
 
         <footer class="modal-footer">
+            <p class="form-note" id="exportUnavailable" role="status" aria-live="polite" hidden></p>
             <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
-            <button type="submit" class="btn btn-primary" aria-describedby="exportUnavailable" disabled>Export Excel</button>
+            <button type="submit" class="btn btn-primary" aria-describedby="exportUnavailable">Export Excel</button>
         </footer>
     </form>
 </dialog>
+@endcan

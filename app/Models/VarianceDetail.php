@@ -23,6 +23,7 @@ class VarianceDetail extends Model
             'PreviousOrderDetailId' => 'integer',
             'LatestOrderDetailId' => 'integer',
             'VarianceQty' => 'decimal:3',
+            'VarianceCum' => 'decimal:3',
         ];
     }
 

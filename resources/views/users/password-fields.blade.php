@@ -1,7 +1,7 @@
 @php
     $enhanced = isset($passwordFieldPrefix);
     $policyId = $enhanced ? $passwordFieldPrefix.'Policy' : 'passwordPolicy';
-    $policy = 'Gunakan minimal 12 karakter dan maksimal 72 byte UTF-8.';
+    $policy = \App\Support\Auth\UserAccountInput::PASSWORD_MESSAGE;
 @endphp
 
 @foreach ([
@@ -15,7 +15,13 @@
         @if ($enhanced)<div class="user-password-control">@endif
         <input class="form-control" id="{{ $field['id'] }}" name="{{ $field['name'] }}" type="password"
                @if ($enhanced) placeholder="{{ $loop->first ? 'Masukkan password' : 'Ulangi password' }}" @endif
-               autocomplete="new-password" @if ($loop->first) minlength="12" aria-describedby="{{ $policyId }}" @endif required>
+               autocomplete="new-password" data-new-password
+               data-password-message="{{ $policy }}"
+               data-required-message="{{ \App\Support\Auth\UserAccountInput::PASSWORD_REQUIRED_MESSAGE }}"
+               data-confirmation-message="{{ \App\Support\Auth\UserAccountInput::PASSWORD_CONFIRMATION_MESSAGE }}"
+               data-max-bytes="{{ \App\Support\Auth\UserAccountInput::PASSWORD_MAX_BYTES }}"
+               pattern="{{ \App\Support\Auth\UserAccountInput::PASSWORD_PATTERN }}"
+               title="{{ $policy }}" @if ($loop->first) aria-describedby="{{ $policyId }}" @endif required>
         @if ($enhanced)
             @include('components.password-toggle', ['target' => $field['id'], 'label' => lcfirst($field['label'])])
             </div>

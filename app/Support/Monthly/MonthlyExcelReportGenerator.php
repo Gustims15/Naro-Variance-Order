@@ -1,0 +1,622 @@
+<?php
+
+namespace App\Support\Monthly;
+
+use App\Models\User;
+use App\Support\Exports\ExcelReportNumbers;
+use App\Support\Exports\ExportRejected;
+use DateTimeImmutable;
+use DateTimeZone;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Settings;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use RuntimeException;
+
+final class MonthlyExcelReportGenerator
+{
+    private const string QUANTITY_FORMAT = '#,##0.###;[Red]-#,##0.###;0';
+
+    private const string PERCENTAGE_FORMAT = '0.00%;[Red]-0.00%;0.00%';
+
+    private array $styleIndexes = [];
+
+    private array $excelDates = [];
+
+    private int $memoryLimit = 0;
+
+    private int $writtenRows = 0;
+
+    private string $metadataColumn;
+
+    public function __construct(private readonly MonthlyReportDataProvider $provider) {}
+
+    /**
+     * @return array{FilePath: string, FileName: string, FileSize: int, ReportType: string}
+     */
+    public function generate(User $actor, array $filters): array
+    {
+        $data = $this->provider->aggregate($actor, $filters);
+        $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
+        $this->styleIndexes = $this->excelDates = [];
+        $this->writtenRows = 0;
+        $this->memoryGuard();
+
+        $directory = storage_path('app/private/exports');
+        if (! is_dir($directory) && ! mkdir($directory, 0700, true) && ! is_dir($directory)) {
+            throw new RuntimeException('Could not create private Monthly Report directory.');
+        }
+
+        $temporary = null;
+        $cellCacheDirectory = null;
+        $previousCellCache = Settings::getCache();
+        $cellCache = null;
+        $book = null;
+        $writer = null;
+        try {
+            $temporary = $this->temporaryPath($directory);
+            $cellCacheDirectory = $directory.DIRECTORY_SEPARATOR.'.monthly-cells-'.bin2hex(random_bytes(16));
+            if (! mkdir($cellCacheDirectory, 0700) && ! is_dir($cellCacheDirectory)) {
+                throw new RuntimeException('Could not create private Monthly cell cache.');
+            }
+            $cellCache = new MonthlySpreadsheetCellCache($cellCacheDirectory.DIRECTORY_SEPARATOR.'cells.cache');
+            Settings::setCache($cellCache);
+
+            $book = new Spreadsheet;
+            $book->removeSheetByIndex(0);
+            $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
+            $book->getProperties()->setCreator('NORA-PPC')->setTitle('Monthly Report');
+
+            $this->writeMonthlyWorkbook($book, $data);
+            unset($data);
+            gc_collect_cycles();
+            gc_mem_caches();
+            $book->setActiveSheetIndex(0);
+            $this->memoryGuard();
+
+            $writer = new Xlsx($book);
+            $writer->setPreCalculateFormulas(false);
+            $writer->setUseDiskCaching(true, $cellCacheDirectory);
+            $writer->save($temporary);
+
+            $size = filesize($temporary);
+            if ($size === false || $size < 1) {
+                throw new RuntimeException('Monthly Report workbook was not written.');
+            }
+
+            $name = 'monthly-'.bin2hex(random_bytes(16)).'.xlsx';
+            $destination = $directory.DIRECTORY_SEPARATOR.$name;
+            if (! rename($temporary, $destination)) {
+                throw new RuntimeException('Could not publish Monthly Report workbook.');
+            }
+
+            return [
+                'FilePath' => 'exports/'.$name,
+                'FileName' => $name,
+                'FileSize' => $size,
+                'ReportType' => 'MONTHLY',
+            ];
+        } finally {
+            unset($writer);
+            $book?->disconnectWorksheets();
+            unset($book);
+            gc_collect_cycles();
+            if ($cellCache !== null) {
+                Settings::setCache($previousCellCache);
+                if (! $cellCache->clear()) {
+                    throw new RuntimeException('Could not clear private Monthly cell cache.');
+                }
+            }
+            if ($cellCacheDirectory !== null && is_dir($cellCacheDirectory) && ! rmdir($cellCacheDirectory)) {
+                throw new RuntimeException('Could not remove private Monthly cell cache.');
+            }
+            if ($temporary !== null && is_file($temporary)) {
+                unlink($temporary);
+            }
+        }
+    }
+
+    private function writeMonthlyWorkbook(Spreadsheet $book, array &$data): void
+    {
+        $models = [];
+        $snapshots = [];
+        foreach ($data['snapshots'] as $snapshot) {
+            $scope = $snapshot['customer_id'].':'.$snapshot['model_type_id'];
+            $models[$scope] ??= ['name' => $snapshot['model_type'], 'customer' => $snapshot['customer_name'], 'months' => [], 'unknown' => []];
+            $snapshots[$scope][$snapshot['snapshot_version_id']] = $snapshot;
+        }
+        foreach ($data['monthly_summary'] as $summary) {
+            $scope = $summary['customer_id'].':'.$summary['model_type_id'];
+            $month = sprintf('%04d-%02d', $summary['year'], $summary['month']);
+            $models[$scope]['months'][$month]['summary'] = $summary;
+        }
+        foreach ($data['monthly_order_details'] as $index => $detail) {
+            $scope = $detail[0].':'.$detail[2];
+            $month = sprintf('%04d-%02d', $detail[6], $detail[7]);
+            $period = $this->periodKey($detail[8], $detail[14], $detail[15]);
+            $models[$scope]['months'][$month]['columns'][$period] = [$detail[8], $detail[14], $detail[15]];
+            $models[$scope]['months'][$month]['products']['p:'.$detail[9]]['rows'][$detail[4]][] = $index;
+        }
+        foreach ($data['monthly_variance_analysis'] as $change) {
+            $scope = $change['customer_id'].':'.$change['model_type_id'];
+            $month = sprintf('%04d-%02d', $change['year'], $change['month']);
+            $models[$scope]['months'][$month]['products']['p:'.$change['product_no']]['change'] = $change;
+        }
+        foreach ($data['data_validation']['unassigned_order_details'] ?? [] as $index => $detail) {
+            if ($this->matchesDetailFilters($detail, $data['filters'])) {
+                $scope = $detail['customer_id'].':'.$detail['model_type_id'];
+                $models[$scope]['unknown'][] = $index;
+            }
+        }
+        if ($models === []) {
+            throw new ExportRejected('No Monthly Report data matches the filters.');
+        }
+        $used = [];
+        foreach ($models as $scope => $model) {
+            if ($model['months'] === [] && $model['unknown'] === []) {
+                continue;
+            }
+            $sheet = $book->createSheet();
+            $sheet->setTitle($this->uniqueTitle((string) $model['name'], $used));
+            $sheet->getSheetView()->setZoomScale(90);
+            $sheet->setShowGridlines(false);
+            $sheet->getDefaultRowDimension()->setRowHeight(19);
+            $sheet->getColumnDimension('F')->setVisible(false);
+            // Keep former note content in a hidden audit column, outside every month table.
+            $lastDataColumn = 15;
+            foreach ($model['months'] as $section) {
+                $lastDataColumn = max($lastDataColumn, 8 + count($section['columns'] ?? []));
+            }
+            if ($lastDataColumn >= 16384) {
+                throw new ExportRejected('Monthly Report exceeds Excel column capacity for audit metadata.');
+            }
+            $this->metadataColumn = Coordinate::stringFromColumnIndex($lastDataColumn + 1);
+            $sheet->getColumnDimension($this->metadataColumn)->setVisible(false);
+            $this->writeText($sheet, $this->metadataColumn.'1', 'Audit metadata');
+
+            $this->setWidths($sheet, ['A' => 15, 'B' => 19, 'C' => 12, 'D' => 14, 'E' => 17, 'F' => 24, 'G' => 25]);
+            $this->writeText($sheet, 'A1', 'MONTHLY ORDER VARIANCE REPORT');
+            $sheet->mergeCells('A1:G1');
+            $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(18);
+            $sheet->getRowDimension(1)->setRowHeight(32);
+            $this->writeText($sheet, 'A2', 'Customer: '.$model['customer'].' — Model: '.$model['name']);
+            $sheet->mergeCells('A2:G2');
+            $sheet->mergeCells('A3:G3');
+            ksort($model['months']);
+            $monthLabels = array_map(fn (string $month): string => $this->monthLabel($month), array_keys($model['months']));
+            $this->writeText($sheet, 'A3', 'Periode: '.($monthLabels === [] ? 'Belum teridentifikasi' : implode(' / ', $monthLabels)));
+            $sheet->getStyle('A2:A3')->getFont()->setSize(12)->getColor()->setRGB('444444');
+            $sheet->getRowDimension(2)->setRowHeight(23);
+            $sheet->getRowDimension(3)->setRowHeight(23);
+            $row = 4;
+            $freeze = null;
+            ksort($model['months']);
+            foreach ($model['months'] as $month => $section) {
+                $this->writeMonth($sheet, $row, $month, $section, $snapshots[$scope], $data['monthly_order_details'], $freeze);
+            }
+            if ($model['unknown'] !== []) {
+                $sheet->getColumnDimension('F')->setVisible(true);
+                $this->writeUnknown($sheet, $row, $model['unknown'], $data['data_validation']['unassigned_order_details']);
+            }
+            if ($freeze !== null) {
+                $sheet->freezePane($freeze);
+            }
+            unset($models[$scope], $model);
+            $this->memoryGuard();
+        }
+        if ($book->getSheetCount() === 0) {
+            throw new ExportRejected('No Monthly Report detail matches the filters.');
+        }
+    }
+
+    private function periodKey(mixed $week, mixed $sr, mixed $etd): string
+    {
+        return json_encode([$week, $sr, $etd], JSON_THROW_ON_ERROR);
+    }
+
+    private function matchKey(array $detail): string
+    {
+        return json_encode([$detail[14], $detail[15]], JSON_THROW_ON_ERROR);
+    }
+
+    private function uniqueTitle(string $name, array &$used): string
+    {
+        $name = trim(str_replace(['\\', '/', '?', '*', '[', ']', ':'], ' ', $name), " '\t\r\n");
+        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?? '';
+        $base = rtrim(mb_substr($name === '' ? 'Model' : $name, 0, 31), "'");
+        $title = $base;
+        for ($i = 2; isset($used[mb_strtolower($title)]); $i++) {
+            $suffix = '-'.$i;
+            $title = mb_substr($base, 0, 31 - strlen($suffix)).$suffix;
+        }
+        $used[mb_strtolower($title)] = true;
+        return $title;
+    }
+
+    private function writeMonth(Worksheet $sheet, int &$row, string $month, array $section, array $snapshots, array $details, ?string &$freeze): void
+    {
+        $summary = $section['summary'] ?? [];
+        $periods = $section['columns'] ?? [];
+        uasort($periods, static fn (array $a, array $b): int => [$a[2], $a[1], $a[0]] <=> [$b[2], $b[1], $b[0]]);
+        $columns = [];
+        $index = 8;
+        if (count($periods) + 8 > 16384) {
+            throw new ExportRejected('Monthly Report exceeds Excel column capacity.');
+        }
+        $totalColumn = Coordinate::stringFromColumnIndex(8 + count($periods));
+        $this->assertRow($row + 5);
+
+        $baseline = $summary['baseline_snapshot_version_id'] ?? null;
+        $latest = $summary['latest_snapshot_version_id'] ?? null;
+        $before = $baseline === null ? '-' : (($snapshots[$baseline]['snapshot_date'] ?? '-') .' (#'.$baseline.')');
+        $after = $latest === null ? '-' : (($snapshots[$latest]['snapshot_date'] ?? '-') .' (#'.$latest.')');
+        $sheet->mergeCells('A'.$row.':E'.$row);
+        $this->writeText($sheet, 'A'.$row, $this->monthLabel($month).' | '.($summary['coverage_status'] ?? 'UNVERIFIED'));
+        $sheet->getStyle('A'.$row)->getFont()->setSize(10)->getColor()->setRGB('666666');
+        $this->writeText($sheet, 'F'.$row, 'Pembanding: '.$before.' → '.$after.' | Cakupan: '.($summary['coverage_status'] ?? 'UNVERIFIED').' | Catatan: '.$this->joinValues($summary['coverage_reasons'] ?? []));
+        $this->writeText($sheet, 'G'.$row, 'TIME CHART WEEK');
+        $this->writeText($sheet, 'G'.($row+1), 'SR ISSUE DATE');
+        $this->writeText($sheet, 'G'.($row+2), 'ETD PORT');
+        foreach ($periods as $key => [$week, $sr, $etd]) {
+            $col = Coordinate::stringFromColumnIndex($index++);
+            $columns[$key] = $col;
+            $sheet->getColumnDimension($col)->setWidth(18);
+            $this->writeText($sheet, $col.$row, $week === null ? 'N/A' : 'W'.$week);
+            if ($sr !== null) $this->writeDate($sheet, $col.($row+1), $sr);
+            if ($etd !== null) $this->writeDate($sheet, $col.($row+2), $etd);
+        }
+        $header = $row + 2;
+        foreach (['A'=>'CARNAME','B'=>'Prod no','C'=>'CV','D'=>'FAMILY','E'=>'Snapshot Date','F'=>'Snapshot ID','G'=>'Item'] as $col=>$label) {
+            $this->writeText($sheet, $col.$header, $label);
+        }
+        $this->writeText($sheet, $totalColumn.$header, 'Total Qty Bulanan');
+        $sheet->getColumnDimension($totalColumn)->setWidth(25);
+        $sheet->getStyle('A'.$header.':'.$totalColumn.$header)->applyFromArray(['font'=>['bold'=>true], 'alignment'=>['horizontal'=>Alignment::HORIZONTAL_CENTER,'vertical'=>Alignment::VERTICAL_CENTER], 'fill'=>['fillType'=>Fill::FILL_SOLID,'startColor'=>['rgb'=>'DDEBF7']], 'borders'=>['bottom'=>['borderStyle'=>Border::BORDER_THIN,'color'=>['rgb'=>'A6B6C5']]]]);
+        $sheet->getStyle('G'.$row.':'.$totalColumn.$header)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $sheet->getRowDimension($header)->setRowHeight(25);
+        if ($columns !== []) $sheet->getStyle('H'.$header.':'.end($columns).$header)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F8CBAD');
+        $sheet->getStyle($totalColumn.$header)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('DDEBF7');
+        $row = $header + 1;
+        $freeze ??= 'H'.$row;
+        $products = $section['products'] ?? [];
+        ksort($products, SORT_NATURAL);
+        foreach ($products as $productKey => $product) {
+            $this->writeProduct($sheet, $row, substr($productKey, 2), $product, $columns, $totalColumn, $snapshots, $details, ($summary['comparison_available'] ?? false) ? $baseline : null, ($summary['comparison_available'] ?? false) ? $latest : null);
+        }
+        $row += 2;
+    }
+
+    private function writeProduct(Worksheet $sheet, int &$row, string $productNo, array $product, array $columns, string $totalColumn, array $snapshots, array $details, ?int $baseline, ?int $latest): void
+    {
+        $versions = $product['rows'] ?? [];
+        uksort($versions, static fn ($a,$b): int => [$snapshots[$a]['snapshot_date'] ?? '', (int)$a] <=> [$snapshots[$b]['snapshot_date'] ?? '', (int)$b]);
+        $change = $product['change'] ?? [];
+        $identityRuns = [];
+        $baselineValues = [];
+        $latestValues = [];
+        foreach ($versions as $version => $indexes) {
+            $lanes = [];
+            $occurrences = [];
+            $total = '0';
+            $validTotal = true;
+            foreach ($indexes as $i) {
+                $d = $details[$i];
+                $key = $this->periodKey($d[8], $d[14], $d[15]);
+                $identity = json_encode([$d[10],$d[12],$d[13],$d[20]], JSON_THROW_ON_ERROR);
+                $lane = $occurrences[$identity][$key] ?? 0;
+                $occurrences[$identity][$key] = $lane + 1;
+                $lanes[$identity][$lane][$key] = $i;
+                if ($d[16] === null) $validTotal = false;
+                else $total = MonthlyDecimal::add($total, $d[16]);
+                if ($baseline !== null && (int)$version === $baseline) $baselineValues[$this->matchKey($d)][] = $i;
+                if ($latest !== null && (int)$version === $latest) $latestValues[$this->matchKey($d)][] = $i;
+            }
+            $first = true;
+            foreach ($lanes as $groups) {
+                foreach ($groups as $cells) {
+                    $this->assertRow($row+1);
+                    $d = $details[reset($cells)];
+                    foreach (['A'=>$d[20], 'B'=>$productNo, 'C'=>$d[12], 'D'=>$d[10], 'F'=>$version, 'G'=>'Qty'] as $col=>$value) {
+                        if ($value !== null) $this->writeText($sheet,$col.$row,(string)$value);
+                    }
+                    if ($d[5] !== null) $this->writeDate($sheet,'E'.$row,$d[5]);
+                    $this->writeText($sheet,'G'.($row+1),'Cum');
+                    foreach (['A','B','C','D','E'] as $col) {
+                        $this->styleCell($sheet,$col.$row,'identity',['alignment'=>['horizontal'=>Alignment::HORIZONTAL_CENTER,'vertical'=>Alignment::VERTICAL_CENTER]]);
+                    }
+                    foreach (['A'=>$d[20],'B'=>$productNo,'C'=>$d[12],'D'=>$d[10]] as $col=>$identityValue) {
+                        $last = count($identityRuns[$col] ?? []) - 1;
+                        $mergeable = $identityValue !== null && ($col !== 'C' || $d[13] === 'STRICT');
+                        if ($mergeable && $last >= 0 && $identityRuns[$col][$last]['mergeable'] && $identityRuns[$col][$last]['value'] === $identityValue && $identityRuns[$col][$last]['end'] === $row-1) {
+                            $identityRuns[$col][$last]['end'] = $row+1;
+                        } else {
+                            $identityRuns[$col][] = ['value'=>$identityValue,'start'=>$row,'end'=>$row+1,'mergeable'=>$mergeable];
+                        }
+                    }
+                    if ($d[13] !== 'STRICT') $this->writeAuditMetadata($sheet, 'C'.$row, $d[13]);
+                    foreach ($cells as $key=>$i) {
+                        $v = $details[$i];
+                        $col = $columns[$key];
+                        $actual = $snapshots[$version]['actual_until_date'] ?? null;
+                        $color = $actual === null ? 'E7E6E6' : ($actual === $v[14] ? '9DC3E6' : null);
+                        foreach ([0=>16,1=>17] as $offset=>$field) {
+                            if ($v[$field] !== null) {
+                                $address = $col.($row+$offset);
+                                $this->writeNumber($sheet,$address,$v[$field]);
+                                if ($color !== null) $this->styleCell($sheet,$address,'actual-'.$color,['fill'=>['fillType'=>Fill::FILL_SOLID,'startColor'=>['rgb'=>$color]]]);
+                            }
+                        }
+                        if (!in_array($v[19], ['BASELINE','COMPARABLE','NO_COMPARATOR'], true) || ($v[16] === null && $v[17] === null)) {
+                            $this->writeAuditMetadata($sheet, $col.$row, $v[19].(($v[16] === null && $v[17] === null) ? ' | Qty dan Cum NULL (record tersedia)' : ''));
+                        }
+                    }
+                    if ($first) {
+                        // A total is written once for the whole product/snapshot, never once per duplicate lane.
+                        $value = $validTotal ? $total : null;
+                        if ($baseline !== null && (int)$version === $baseline) $value = $change['initial_qty'] ?? null;
+                        if ($latest !== null && (int)$version === $latest) $value = $change['latest_qty'] ?? null;
+                        if ($value !== null) $this->writeNumber($sheet,$totalColumn.$row,$value);
+                        else $this->writeText($sheet,$totalColumn.$row,'N/A');
+                        $this->styleCell($sheet,$totalColumn.$row,'total',['font'=>['bold'=>true],'fill'=>['fillType'=>Fill::FILL_SOLID,'startColor'=>['rgb'=>'EAF1F8']]]);
+                        $first = false;
+                    }
+                    $row += 2;
+                    $this->writtenRows += 2;
+                    if ($this->writtenRows % 500 === 0) $this->memoryGuard();
+                }
+            }
+        }
+        foreach ($identityRuns as $col=>$runs) {
+            foreach ($runs as $run) {
+                if ($run['mergeable']) {
+                    $sheet->mergeCells($col.$run['start'].':'.$col.$run['end']);
+                }
+            }
+        }
+        $this->assertRow($row+1);
+        if ($versions === []) $this->writeText($sheet,'B'.$row,$productNo);
+        $this->writeText($sheet,'G'.$row,'Jumlah Selisih');
+        $this->writeText($sheet,'G'.($row+1),'Persentase Selisih');
+        // Use the existing provider's period delta and status, not a new matching algorithm.
+        foreach ($latestValues as $key=>$after) {
+            $before = $baselineValues[$key] ?? [];
+            if (count($before) !== 1 || count($after) !== 1) continue;
+            $d = $details[$after[0]];
+            if ($d[19] !== 'COMPARABLE' || $d[18] === null || $details[$before[0]][16] === null) continue;
+            $col = $columns[$this->periodKey($d[8],$d[14],$d[15])];
+            $this->writeNumber($sheet,$col.$row,$d[18]);
+            $percentage = MonthlyDecimal::percentage($d[18],$details[$before[0]][16]);
+            if ($percentage !== null) $this->writePercentage($sheet,$col.($row+1),$percentage);
+            else $this->writeText($sheet,$col.($row+1),'N/A');
+        }
+        if (($change['variance_qty'] ?? null) !== null) $this->writeNumber($sheet,$totalColumn.$row,$change['variance_qty']);
+        else $this->writeText($sheet,$totalColumn.$row,'N/A');
+        if (($change['percentage'] ?? null) !== null) $this->writePercentage($sheet,$totalColumn.($row+1),$change['percentage']);
+        else $this->writeText($sheet,$totalColumn.($row+1),'N/A');
+        $status = $change['comparison_status'] ?? 'NO_COMPARATOR';
+        if ($status !== 'COMPARABLE') {
+            $this->writeText($sheet,'F'.$row,$status);
+            $this->writeText($sheet,'E'.$row,$status);
+            $sheet->getStyle('E'.$row)->getAlignment()->setWrapText(true);
+            $sheet->getRowDimension($row)->setRowHeight(32);
+        }
+        if (($change['period_comparison_status'] ?? null) !== null || ($change['duplicate_product'] ?? false)) {
+            $this->writeAuditMetadata($sheet, 'G'.$row, ($change['period_comparison_status'] ?? '').(($change['duplicate_product'] ?? false) ? ' | DUPLICATE PRODUCT' : ''));
+        }
+        $sheet->getStyle('G'.$row.':'.$totalColumn.($row+1))->applyFromArray(['font'=>['bold'=>true],'fill'=>['fillType'=>Fill::FILL_SOLID,'startColor'=>['rgb'=>'E7E6E6']]]);
+        $sheet->getStyle('A'.$row.':'.$totalColumn.$row)->getBorders()->getTop()->setBorderStyle(Border::BORDER_THIN)->getColor()->setRGB('A6B6C5');
+        $sheet->getStyle('A'.($row+1).':'.$totalColumn.($row+1))->getBorders()->getBottom()->setBorderStyle(Border::BORDER_THIN)->getColor()->setRGB('A6B6C5');
+        $sheet->getRowDimension($row+2)->setRowHeight(9);
+        $row += 3;
+    }
+
+    private function writeUnknown(Worksheet $sheet, int &$row, array $indexes, array $details): void
+    {
+        $this->assertRow($row+1);
+        $this->writeText($sheet,'A'.$row++,'TIME CHART BELUM TERIDENTIFIKASI — tidak termasuk total bulanan');
+        foreach (['Product No','Family','CV','Snapshot Date','Snapshot ID','Week','SR ISSUE DATE','ETD','Qty','Cum','CV Status','Tahun','Bulan','Validasi','CARNAME'] as $i=>$label) {
+            $this->writeText($sheet,Coordinate::stringFromColumnIndex($i+1).$row,$label);
+        }
+        $sheet->getStyle('A'.$row.':O'.$row)->getFont()->setBold(true);
+        $row++;
+        foreach ($indexes as $i) {
+            $this->assertRow($row);
+            $d = $details[$i];
+            foreach (['A'=>'product_no','B'=>'family','C'=>'cv','E'=>'snapshot_version_id','F'=>'time_chart_week','K'=>'cv_status','L'=>'time_chart_year','M'=>'time_chart_month','N'=>'validation_status','O'=>'source_car_name'] as $col=>$field) {
+                if ($d[$field] !== null) $this->writeText($sheet,$col.$row,(string)$d[$field]);
+            }
+            foreach (['D'=>'snapshot_date','G'=>'sr_issue_date','H'=>'etd'] as $col=>$field) if ($d[$field] !== null) $this->writeDate($sheet,$col.$row,$d[$field]);
+            foreach (['I'=>'qty','J'=>'cum'] as $col=>$field) if ($d[$field] !== null) $this->writeNumber($sheet,$col.$row,$d[$field]);
+            $row++;
+            if (++$this->writtenRows % 500 === 0) $this->memoryGuard();
+        }
+    }
+
+    private function writeAuditMetadata(Worksheet $sheet, string $address, string $value): void
+    {
+        [, $row] = Coordinate::coordinateFromString($address);
+        $target = $this->metadataColumn.$row;
+        $entry = json_encode(['cell' => $address, 'value' => $value], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $previous = $sheet->getCellCollection()->has($target) ? (string) $sheet->getCell($target)->getValue() : '';
+        $this->writeText($sheet, $target, $previous === '' ? $entry : $previous."\n".$entry);
+    }
+
+    private function writeText(Worksheet $sheet, string $address, string $value): void
+    {
+        if (mb_strlen($value) > 32767) {
+            throw new ExportRejected('Monthly Report text exceeds Excel cell capacity.');
+        }
+        $sheet->getCell($address)->setValueExplicit($value, DataType::TYPE_STRING);
+        if ($value === 'N/A') {
+            $this->styleCell($sheet, $address, 'na-right', [
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_RIGHT],
+            ]);
+        }
+    }
+
+    private function writeNumber(Worksheet $sheet, string $address, string $value, ?string $format = null): void
+    {
+        $cell = ExcelReportNumbers::write($sheet, $address, $value);
+        if ($cell === null) {
+            return;
+        }
+        $format ??= preg_match('/\.[0-9]*[1-9]/', $value) ? self::QUANTITY_FORMAT : '#,##0;[Red]-#,##0;0';
+        $this->styleCell($sheet, $cell->getCoordinate(), 'number-'.$format, [
+            'numberFormat' => ['formatCode' => $format],
+        ]);
+    }
+
+    private function writePercentage(Worksheet $sheet, string $address, string $percentage): void
+    {
+        $fraction = $this->percentageFraction($percentage);
+        $significantDigits = strlen(ltrim(str_replace(['-', '.'], '', $fraction), '0'));
+        if ($significantDigits > 15) {
+            $this->writeText($sheet, $address, $this->roundedPercentageLabel($percentage));
+            $this->writeAuditMetadata($sheet, $address, 'Persentase presisi penuh: '.$percentage.'%');
+            $this->styleCell($sheet,$address,'exact-percent-'.(str_starts_with($percentage,'-')?'negative':'positive'),['alignment'=>['horizontal'=>Alignment::HORIZONTAL_RIGHT],'font'=>['color'=>['rgb'=>str_starts_with($percentage,'-')?'FF0000':'000000']]]);
+
+            return;
+        }
+
+        $this->writeNumber($sheet, $address, $fraction, self::PERCENTAGE_FORMAT);
+    }
+
+    private function writeDate(Worksheet $sheet, string $address, string $value): void
+    {
+        $date = $this->excelDates[$value] ??= Date::PHPToExcel(new DateTimeImmutable($value, new DateTimeZone('UTC')));
+        $cell = $sheet->getCell($address)->setValueExplicit($date, DataType::TYPE_NUMERIC);
+        $this->styleCell($sheet, $cell->getCoordinate(), 'date', [
+            'numberFormat' => ['formatCode' => 'dd/mm/yyyy'],
+        ]);
+    }
+
+    private function styleCell(Worksheet $sheet, string $address, string $variant, array $attributes): void
+    {
+        $cell = $sheet->getCell($address);
+        $base = $cell->getXfIndex();
+        $key = $base.':'.$variant;
+        if (! isset($this->styleIndexes[$key])) {
+            $book = $sheet->getParent();
+            $style = clone $book->getCellXfByIndex($base);
+            $style->applyFromArray($attributes);
+            $existing = $book->getCellXfByHashCode($style->getHashCode());
+            if ($existing !== false) {
+                $style = $existing;
+            } else {
+                $book->addCellXf($style);
+            }
+            $this->styleIndexes[$key] = $style->getIndex();
+        }
+        $cell->setXfIndex($this->styleIndexes[$key]);
+    }
+
+    private function setWidths(Worksheet $sheet, array $widths): void
+    {
+        foreach ($widths as $column => $width) {
+            $sheet->getColumnDimension($column)->setWidth($width);
+        }
+    }
+
+    private function matchesDetailFilters(array $detail, array $filters): bool
+    {
+        if (($filters['families'] ?? []) !== [] && ! in_array($detail['family'], $filters['families'], true)) {
+            return false;
+        }
+        if (($filters['cv_ids'] ?? []) !== []
+            && ($detail['cv_status'] !== 'STRICT' || ! in_array((int) $detail['cv_id'], $filters['cv_ids'], true))) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function joinValues(array $values): string
+    {
+        return implode('; ', array_map(
+            static fn (mixed $value): string => is_scalar($value) ? (string) $value : json_encode($value, JSON_THROW_ON_ERROR),
+            $values,
+        ));
+    }
+
+    private function monthLabel(string $month): string
+    {
+        $names = [1=>'Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+        [$year,$number] = explode('-', $month);
+        return ($names[(int)$number] ?? $number).' '.$year;
+    }
+
+    private function roundedPercentageLabel(string $percentage): string
+    {
+        $negative = str_starts_with($percentage, '-');
+        [$whole,$fraction] = array_pad(explode('.', ltrim($percentage, '-')), 2, '');
+        $fraction = str_pad($fraction, 3, '0');
+        $digits = $whole.substr($fraction,0,2);
+        if ((int)$fraction[2] >= 5) {
+            for ($i = strlen($digits)-1; $i >= 0; $i--) {
+                if ($digits[$i] !== '9') {
+                    $digits[$i] = (string)((int)$digits[$i]+1);
+                    break;
+                }
+                $digits[$i] = '0';
+            }
+            if ($i < 0) $digits = '1'.$digits;
+        }
+        $digits = str_pad($digits,3,'0',STR_PAD_LEFT);
+        return ($negative ? '-' : '').substr($digits,0,-2).','.substr($digits,-2).'%';
+    }
+
+    private function percentageFraction(string $percentage): string
+    {
+        $negative = str_starts_with($percentage, '-');
+        [$whole, $fraction] = array_pad(explode('.', ltrim($percentage, '-')), 2, '');
+        $digits = ltrim($whole.$fraction, '0') ?: '0';
+        $scale = strlen($fraction) + 2;
+        $digits = str_pad($digits, $scale + 1, '0', STR_PAD_LEFT);
+        $whole = substr($digits, 0, -$scale);
+        $fraction = rtrim(substr($digits, -$scale), '0');
+        $value = ltrim($whole, '0') ?: '0';
+        if ($fraction !== '') {
+            $value .= '.'.$fraction;
+        }
+
+        return $negative && $value !== '0' ? '-'.$value : $value;
+    }
+
+    private function assertRow(int $row): void
+    {
+        if ($row > 1_048_576) {
+            throw new ExportRejected('Monthly Report exceeds Excel worksheet capacity; narrow the filters.');
+        }
+    }
+
+    private function memoryGuard(): void
+    {
+        $usage = memory_get_usage(true);
+        if ($this->memoryLimit >= 0 && $this->memoryLimit - $usage < 16 * 1024 * 1024) {
+            throw new ExportRejected(sprintf(
+                'Monthly Report memory reserve exhausted after %d rows (%d of %d bytes used).',
+                $this->writtenRows,
+                $usage,
+                $this->memoryLimit,
+            ));
+        }
+    }
+
+    private function temporaryPath(string $directory): string
+    {
+        $path = $directory.DIRECTORY_SEPARATOR.'monthly-'.bin2hex(random_bytes(16)).'.tmp';
+        $handle = fopen($path, 'x+b');
+        if ($handle === false) {
+            throw new RuntimeException('Could not create temporary Monthly Report workbook.');
+        }
+        fclose($handle);
+
+        return $path;
+    }
+}

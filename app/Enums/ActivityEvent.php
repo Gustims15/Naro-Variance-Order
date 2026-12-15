@@ -31,6 +31,16 @@ enum ActivityEvent: string
     case OrderImportCancelled = 'order_import.cancel';
     case OrderImportDeleted = 'order_import.delete';
     case CarModelsRegistered = 'car_models.register';
+    case VarianceCalculated = 'variance.calculate';
+    case VarianceQueued = 'variance.queue';
+    case VarianceFailed = 'variance.calculate_failed';
+    case ExportQueued = 'exports.queue';
+    case ExportCompleted = 'exports.complete';
+    case ExportFailed = 'exports.generate_failed';
+    case ExportDownloaded = 'exports.download';
+    case ExportDownloadClaimed = 'exports.download_claim';
+    case ExportDownloadFailed = 'exports.download_failed';
+    case ExportExpired = 'exports.expire';
 
     public function module(): string
     {
@@ -72,6 +82,16 @@ enum ActivityEvent: string
             self::OrderImportCancelled => 'Batalkan impor order',
             self::OrderImportDeleted => 'Hapus data impor order',
             self::CarModelsRegistered => 'Daftarkan model kendaraan',
+            self::VarianceCalculated => 'Hitung variance snapshot',
+            self::VarianceQueued => 'Jadwalkan variance snapshot',
+            self::VarianceFailed => 'Perhitungan variance gagal',
+            self::ExportQueued => 'Jadwalkan export Excel',
+            self::ExportCompleted => 'Export Excel selesai',
+            self::ExportFailed => 'Export Excel gagal',
+            self::ExportDownloaded => 'Download laporan export',
+            self::ExportDownloadClaimed => 'Mulai download export',
+            self::ExportDownloadFailed => 'Respons download tidak selesai',
+            self::ExportExpired => 'Laporan export kedaluwarsa',
         };
     }
 
@@ -93,6 +113,9 @@ enum ActivityEvent: string
             self::OrderImportCancelled, self::OrderImportDeleted => ['ImportBatchId', 'SnapshotVersionId', 'Status', 'IsDeleted', 'Result'],
             self::ActionFailed => ['Subject'],
             self::CarModelsRegistered => ['RegisteredModels'],
+            self::VarianceQueued => ['PreviousVersionId', 'LatestVersionId', 'AlgorithmVersion'],
+            self::ExportQueued, self::ExportCompleted, self::ExportFailed, self::ExportDownloaded,
+            self::ExportDownloadClaimed, self::ExportDownloadFailed, self::ExportExpired => ['BatchId', 'ReportType', 'Status'],
             default => [],
         };
     }
@@ -107,6 +130,8 @@ enum ActivityEvent: string
             'order_import' => 'Impor Data Order',
             'operations' => 'Tindakan Pengguna',
             'car_models' => 'Model Kendaraan',
+            'variance' => 'Variance',
+            'exports' => 'Export Laporan',
         ];
     }
 }

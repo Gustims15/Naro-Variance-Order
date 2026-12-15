@@ -9,6 +9,9 @@ use App\Policies\UserPolicy;
 use App\Support\Audit\AuditService;
 use App\Support\Auth\AuditedUserProvider;
 use App\Support\Queue\FoundationDatabaseQueue;
+use App\Support\Queue\FoundationQueueSupervisor;
+use App\Support\Queue\ServeWithFoundationQueue;
+use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Queue\Connectors\DatabaseConnector;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -19,10 +22,17 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(AuditService::class);
+        $this->app->singleton(FoundationQueueSupervisor::class);
     }
 
     public function boot(): void
     {
+        if ($this->app->runningInConsole()) {
+            ConsoleApplication::starting(function (ConsoleApplication $artisan): void {
+                $artisan->addCommand($this->app->make(ServeWithFoundationQueue::class));
+            });
+        }
+
         Auth::provider('audited-eloquent', function ($app, array $config): AuditedUserProvider {
             return new AuditedUserProvider($app['hash'], $config['model']);
         });

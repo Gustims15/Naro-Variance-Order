@@ -6,9 +6,11 @@ use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\CarModelController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\ExportController;
 use App\Http\Controllers\ImportController;
 use App\Http\Controllers\MasterCvController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\VarianceController;
 use App\Http\Middleware\BindUserAuditContext;
 use App\Http\Middleware\RequireActiveUser;
 use App\Http\Middleware\RequireCurrentPasswordSession;
@@ -41,6 +43,20 @@ Route::middleware([
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->can(Permission::ViewDashboard->value)
         ->name('dashboard');
+
+    Route::prefix('exports')->name('exports.')->can(Permission::SelectExportFilters->value)->group(function (): void {
+        Route::get('/options', [ExportController::class, 'options'])->middleware('throttle:90,1,export-options:')->name('options');
+        Route::post('/', [ExportController::class, 'store'])->middleware('throttle:8,1,export-submit:')->name('store');
+        Route::get('/submissions/{submission}', [ExportController::class, 'submissionStatus'])->whereUuid('submission')->middleware('throttle:30,1,export-submission:')->name('submission');
+        Route::get('/{batch}/status', [ExportController::class, 'status'])->whereUuid('batch')->middleware('throttle:60,1,export-status:')->name('status');
+        Route::post('/{batch}/download', [ExportController::class, 'download'])->whereUuid('batch')->middleware('throttle:12,1,export-download:')->name('download');
+    });
+
+    Route::get('/variance/aggregate', [VarianceController::class, 'aggregate'])
+        ->can(Permission::ViewDashboard->value)->name('variance.aggregate');
+    Route::post('/variance/snapshots/{snapshot}/recalculate', [VarianceController::class, 'recalculate'])
+        ->whereNumber('snapshot')->can(Permission::ProcessVariance->value)
+        ->middleware('throttle:8,1')->name('variance.recalculate');
 
     Route::get('/car-models', [CarModelController::class, 'index'])
         ->can(Permission::ViewDashboard->value)

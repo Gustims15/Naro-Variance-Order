@@ -69,7 +69,7 @@ class CreateSuperAdmin extends Command
                 'full_name' => trim((string) $this->ask('Full Name')),
                 'password' => $this->secret('Password', false),
                 'password_confirmation' => $this->secret('Confirm Password', false),
-            ], UserAccountInput::identityRules() + ['password' => UserAccountInput::passwordRules()])->validate();
+            ], UserAccountInput::identityRules() + ['password' => UserAccountInput::passwordRules()], UserAccountInput::passwordMessages())->validate();
 
             $accounts->bootstrap($context, $input);
         } catch (ValidationException $exception) {

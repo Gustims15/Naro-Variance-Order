@@ -6,12 +6,14 @@
 
 @section('navbar-actions')
 
+    @can('select-export-filters')
     <button type="button"
             class="btn btn-primary"
             id="exportButton"
             data-open-modal="exportModal">
         Export Data
     </button>
+    @endcan
 
 @endsection
 

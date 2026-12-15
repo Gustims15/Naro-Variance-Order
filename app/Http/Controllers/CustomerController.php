@@ -176,6 +176,8 @@ class CustomerController extends Controller
 
     public function destroy(Request $request, Customer $customer): RedirectResponse
     {
+        Gate::authorize(Permission::DeleteCustomers->value);
+
         $this->management->delete($request->user(), $customer);
 
         return $this->returnToList($request)->with('status', 'Customer berhasil dihapus.');

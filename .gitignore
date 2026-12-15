@@ -25,3 +25,10 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+# Local backup files
+/NORA-Monthly-Source.zip
+*.bak
+
+# Queue worker runtime files
+/storage/framework/export-worker.lock
+/storage/framework/foundation-worker.lock

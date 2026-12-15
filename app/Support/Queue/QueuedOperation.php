@@ -8,16 +8,19 @@ use App\Enums\ProcessingStatus;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Validation\ValidationException;
 use LogicException;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -72,19 +75,9 @@ abstract class QueuedOperation implements ShouldQueue
         return static::class.':'.$this->operationId;
     }
 
-    final public function submit(bool $background): void
+    final public function submit(): void
     {
         $connection = $this->connectionForOperation();
-        if (! $background) {
-            if ($connection->transactionLevel() !== 0) {
-                throw new LogicException('Run synchronous operations after the calling transaction commits.');
-            }
-
-            Bus::dispatchSync($this->onConnection('sync'));
-
-            return;
-        }
-
         $connection->transaction(function () use ($connection): void {
             $operation = $this->lockedOperation();
             if (ProcessingStatus::fromStored($operation->Status) !== ProcessingStatus::Pending) {
@@ -92,11 +85,14 @@ abstract class QueuedOperation implements ShouldQueue
             }
             Gate::forUser(User::query()->findOrFail($this->actorId))->authorize($this->permission()->value);
 
-            // Publish with the pending row on the same SQL connection. Workers see both at commit.
             $queue = $this->queueName();
-            if (! $connection->table('dbo.jobs')->where('queue', $queue)
-                ->where('payload->displayName', $this->displayName())->exists()) {
-                Queue::connection(self::CONNECTION)->push($this->onConnection(self::CONNECTION), queue: $queue);
+            $queueId = $connection->table('dbo.jobs')->where('queue', $queue)
+                ->where('payload->displayName', $this->displayName())->value('id');
+            if ($queueId === null) {
+                $queueId = Queue::connection(self::CONNECTION)->push($this->onConnection(self::CONNECTION), queue: $queue);
+            }
+            if (! is_numeric($queueId) || (int) $queueId < 1) {
+                throw new RuntimeException('Foundation queue ticket could not be persisted.');
             }
         });
     }
@@ -121,6 +117,7 @@ abstract class QueuedOperation implements ShouldQueue
                     ])->save();
                 });
             });
+
             $connection->transaction(function () use ($audit, $connection): void {
                 $this->lockDependencies($connection);
                 $operation = $this->lockedOperation();
@@ -137,10 +134,61 @@ abstract class QueuedOperation implements ShouldQueue
                     $this->delete();
                 });
             });
-        } catch (Throwable) {
-            // The native failed provider persists the exception string. Keep business data out of it.
-            throw new RuntimeException('Foundation operation could not be processed.');
+        } catch (Throwable $exception) {
+            $reason = match (true) {
+                $exception instanceof OperationConflict => $exception->reason,
+                $exception instanceof AuthorizationException => 'authorization_denied',
+                $exception instanceof ValidationException => 'validation_rejected',
+                default => 'processing_error',
+            };
+            $this->logFailure($exception, $reason);
+
+            $failure = new RuntimeException('Foundation operation could not be processed ['.$reason.'].');
+            if ($reason === 'processing_error') {
+                throw $failure;
+            }
+
+            try {
+                if ($this->job !== null) {
+                    $this->fail($failure);
+                } else {
+                    $this->failed($failure);
+                }
+            } catch (Throwable $failureException) {
+                $this->logFailure($failureException, 'failure_recording_error');
+                throw new RuntimeException('Foundation failure could not be recorded.');
+            }
         }
+    }
+
+    private function logFailure(Throwable $exception, string $reason): void
+    {
+        $root = $exception;
+        for ($depth = 0; $depth < 16 && $root->getPrevious() !== null; $depth++) {
+            $root = $root->getPrevious();
+        }
+        $context = [
+            'operation' => static::class,
+            'operation_id' => $this->operationId,
+            'actor_id' => $this->actorId,
+            'queue' => $this->queueName(),
+            'reason' => $reason,
+            'exception_type' => $exception::class,
+            'root_type' => $root::class,
+            'root_file' => basename($root->getFile()),
+            'root_line' => $root->getLine(),
+        ];
+        if ($root instanceof PDOException) {
+            $sqlState = $root->errorInfo[0] ?? null;
+            $nativeCode = $root->errorInfo[1] ?? null;
+            if (is_string($sqlState) && preg_match('/^[A-Z0-9]{5}$/D', $sqlState) === 1) {
+                $context['sql_state'] = $sqlState;
+            }
+            if (is_int($nativeCode) || (is_string($nativeCode) && preg_match('/^-?[0-9]{1,10}$/D', $nativeCode) === 1)) {
+                $context['database_code'] = (int) $nativeCode;
+            }
+        }
+        Log::warning('Foundation operation failure.', $context);
     }
 
     final public function failed(?Throwable $exception): void

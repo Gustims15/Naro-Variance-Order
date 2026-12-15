@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\Exports\ExportQueue;
 use App\Support\Queue\QueuedOperation;
 
 return [
@@ -51,6 +52,14 @@ return [
             'table' => 'dbo.jobs',
             'queue' => QueuedOperation::QUEUE,
             'retry_after' => QueuedOperation::RETRY_AFTER,
+            'after_commit' => false,
+        ],
+
+        'export' => [
+            'driver' => 'foundation-database',
+            'table' => 'dbo.jobs',
+            'queue' => ExportQueue::QUEUE,
+            'retry_after' => ExportQueue::RETRY_AFTER,
             'after_commit' => false,
         ],
 

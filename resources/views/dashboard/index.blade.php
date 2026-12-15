@@ -12,12 +12,14 @@
             Filter
         </button>
 
+        @can('select-export-filters')
         <button type="button"
                 class="btn btn-primary"
                 id="openExportModal"
                 data-open-modal="exportModal">
             Export Data
         </button>
+        @endcan
     </div>
 
 @endsection

@@ -37,7 +37,33 @@ export function initUsersPage() {
 
     const forms = document.querySelectorAll('form[data-user-submit]');
     forms.forEach(form => {
-        form.addEventListener('submit', () => {
+        const passwords = form.querySelectorAll('[data-new-password]');
+        const encoder = new TextEncoder();
+        const validatePasswords = () => {
+            passwords.forEach(field => {
+                field.setCustomValidity('');
+                if (field.validity.valueMissing) {
+                    field.setCustomValidity(field.dataset.requiredMessage);
+                } else if (field.validity.patternMismatch || field.value.includes('\0')
+                    || encoder.encode(field.value).length > Number(field.dataset.maxBytes)) {
+                    field.setCustomValidity(field.dataset.passwordMessage);
+                } else if (field.name === 'password_confirmation' && field.value !== form.elements.password.value) {
+                    field.setCustomValidity(field.dataset.confirmationMessage);
+                }
+            });
+        };
+        passwords.forEach(field => {
+            field.addEventListener('input', validatePasswords);
+            field.addEventListener('change', validatePasswords);
+            field.addEventListener('invalid', validatePasswords);
+        });
+        form.addEventListener('reset', () => passwords.forEach(field => field.setCustomValidity('')));
+        form.addEventListener('submit', event => {
+            validatePasswords();
+            if (!form.reportValidity()) {
+                event.preventDefault();
+                return;
+            }
             form.setAttribute('aria-busy', 'true');
             form.querySelectorAll('button[type="submit"]').forEach(button => {
                 button.disabled = true;

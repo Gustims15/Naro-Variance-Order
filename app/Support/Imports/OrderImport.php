@@ -4,7 +4,6 @@ namespace App\Support\Imports;
 
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
-use App\Enums\UserRole;
 use App\Models\Customer;
 use App\Models\CvVersion;
 use App\Models\ImportBatch;
@@ -14,7 +13,9 @@ use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
 use App\Support\CarModels\CarModelRegistration;
-use Illuminate\Bus\Dispatcher;
+use App\Support\Queue\OperationConflict;
+use App\Support\Variance\VarianceLock;
+use App\Support\Variance\VarianceScheduling;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -34,6 +35,8 @@ final class OrderImport
 
     public function stage(User $actor, int $customerId, string $date, UploadedFile $file): ImportBatch
     {
+        $id = (string) Str::uuid();
+
         Customer::query()->where('IsActive', true)->findOrFail($customerId);
         $this->expireDrafts($actor);
         $name = basename(str_replace('\\', '/', $file->getClientOriginalName()));
@@ -43,21 +46,11 @@ final class OrderImport
 
         try {
             $data = $this->reader->read($file->getPathname(), $date);
-            // Keep the private draft format compatible with jobs and previews from the previous release.
-            foreach ($data['sheets'] as &$sheet) {
-                $columns = array_keys($sheet['periods']);
-                foreach ($sheet['products'] as &$product) {
-                    $product['details'] = array_combine($columns, array_chunk($product['details'], 4));
-                }
-                unset($product);
-            }
-            unset($sheet);
         } catch (ValidationException $exception) {
             $this->audit->record(ActivityEvent::OrderImportFailed, $actor);
             throw $exception;
         }
 
-        $id = (string) Str::uuid();
         $prefix = $this->prefix($id);
         $disk = Storage::disk('local');
         $path = $prefix.'.workbook';
@@ -76,7 +69,12 @@ final class OrderImport
                 $preview['cvId'] = $this->cvBindingId($active);
                 $preview['hash'] = $this->normalizedHash($data['sheets']);
                 $preview['counts'] = $this->counts($data);
-                $errors = count(array_filter($preview['issues'], static fn (array $issue): bool => $issue['Severity'] === 'ERROR'));
+                $errors = 0;
+                foreach ($preview['issues'] as $issue) {
+                    if ($issue['Severity'] === 'ERROR') {
+                        $errors++;
+                    }
+                }
                 $warnings = count($preview['issues']) - $errors;
                 $storedPreview = $preview;
                 unset($storedPreview['issues']);
@@ -97,7 +95,21 @@ final class OrderImport
                         'TotalProducts' => $preview['counts']['Products'], 'TotalWarnings' => $warnings, 'TotalErrors' => $errors,
                         'ExpiredAt' => now('UTC')->addHours(24),
                     ])->save();
-                    $this->insert('ImportValidations', array_map(static fn (array $issue): array => ['ImportBatchId' => $batch->Id] + $issue, $preview['issues']));
+                    $maxValidationRows = $preview['issues'] === []
+                        ? 0
+                        : $this->audit->maxRowsPerInsert(
+                            count($preview['issues'][0]) + 1,
+                            maxBindings: AuditService::SQL_SERVER_MAX_BINDINGS,
+                        );
+                    $validationRows = [];
+                    foreach ($preview['issues'] as $issue) {
+                        $validationRows[] = ['ImportBatchId' => $batch->Id] + $issue;
+                        if (count($validationRows) === $maxValidationRows) {
+                            $this->insert('ImportValidations', $validationRows);
+                            $validationRows = [];
+                        }
+                    }
+                    $this->insert('ImportValidations', $validationRows);
                     $this->audit->record(
                         $errors > 0 ? ActivityEvent::OrderImportFailed : ActivityEvent::OrderValidated,
                         $actor,
@@ -116,13 +128,14 @@ final class OrderImport
 
     public function confirm(User $actor, int $id, string $actual, bool $acknowledged, ?string $reason): ImportBatch
     {
-        $runInline = DB::transaction(function () use ($actor, $id, $actual, $acknowledged, $reason): bool {
+        $job = new CommitOrderImport($id, $actor->Id);
+        DB::transaction(function () use ($actor, $id, $actual, $acknowledged, $reason, $job): void {
             $batch = ImportBatch::query()->where('UserId', $actor->Id)->lockForUpdate()->findOrFail($id);
             if ($batch->TotalErrors > 0) {
                 throw ValidationException::withMessages(['file' => 'Perbaiki kesalahan validasi sebelum menyimpan data.']);
             }
             if ($batch->Status !== 'READY') {
-                return false;
+                return;
             }
             abort_if($batch->ExpiredAt->isPast(), 410, 'Preview sudah kedaluwarsa.');
             Customer::query()->where('IsActive', true)->lockForUpdate()->findOrFail($batch->CustomerId);
@@ -148,28 +161,16 @@ final class OrderImport
                     'WarningsConfirmedAt' => $hasWarnings ? now('UTC') : null,
                 ])->save();
             });
-            $job = new CommitOrderImport($id, $actor->Id);
-            $job->submit(background: true);
+            $job->submit();
             $this->audit->record(ActivityEvent::OrderQueued, $actor, $id);
-
-            return $data['counts']['Details'] <= 500;
         });
-
-        // Short imports may finish in the request. The durable ticket also covers an interrupted request.
-        if ($runInline) {
-            try {
-                app(Dispatcher::class)->dispatchNow(new CommitOrderImport($id, $actor->Id));
-            } catch (RuntimeException) {
-                // The durable job owns retries and final failure reporting.
-            }
-        }
 
         return ImportBatch::query()->where('UserId', $actor->Id)->findOrFail($id);
     }
 
     public function staged(ImportBatch $batch): array
     {
-        return $this->findStaged($batch) ?? throw new RuntimeException('Hasil staging tidak tersedia.');
+        return $this->findStaged($batch) ?? throw OperationConflict::stagingMissing();
     }
 
     public function findStaged(ImportBatch $batch): ?array
@@ -181,7 +182,13 @@ final class OrderImport
 
     public function delete(User $actor, int $id): ImportBatch
     {
+        Gate::forUser($actor)->authorize(Permission::ImportOrders->value);
+
         return DB::transaction(function () use ($actor, $id): ImportBatch {
+            $customerId = ImportBatch::query()->where('UserId', $actor->Id)->whereKey($id)->value('CustomerId');
+            if ($customerId !== null) {
+                VarianceLock::acquire((int) $customerId);
+            }
             $batch = ImportBatch::query()->where('UserId', $actor->Id)->lockForUpdate()->findOrFail($id);
 
             if ($batch->IsDeleted || $batch->Status === 'CANCELLED' || $batch->Status === 'EXPIRED' || $batch->isExpiredDraft()) {
@@ -197,9 +204,7 @@ final class OrderImport
                 return $this->deleteLockedBatch($actor, $batch, null, 'Impor gagal dihapus');
             }
             if ($batch->Status === 'COMPLETED') {
-                if ($actor->Role !== UserRole::SuperAdmin) {
-                    abort(403, 'Hanya Super Admin yang dapat menghapus data impor berhasil.');
-                }
+                Gate::forUser($actor)->authorize(Permission::DeleteCompletedOrders->value);
 
                 $version = SnapshotVersion::query()->where('ImportBatchId', $batch->Id)->lockForUpdate()->first();
                 if ($version !== null) {
@@ -261,6 +266,10 @@ final class OrderImport
                 'DeletedBy' => $actor->Id,
             ])->save();
 
+            if ($version !== null) {
+                app(VarianceScheduling::class)->changed($version->SnapshotId, $actor);
+            }
+
             $this->audit->record(
                 ActivityEvent::OrderImportDeleted,
                 $actor,
@@ -296,27 +305,41 @@ final class OrderImport
 
     public function publish(ImportBatch $batch, User $actor): array
     {
+        VarianceLock::acquire($batch->CustomerId);
         $data = $this->staged($batch);
+        if (
+            ! isset($data['hash'], $data['sheets'])
+            || ! is_string($data['hash'])
+            || ! is_array($data['sheets'])
+            || ! hash_equals(
+                $data['hash'],
+                $this->normalizedHash($data['sheets'])
+            )
+        ) {
+            throw new RuntimeException(
+                'Integritas data staging tidak valid. Silakan lakukan preview import ulang.'
+            );
+        }
         $customer = Customer::query()->lockForUpdate()->findOrFail($batch->CustomerId);
         if (! $customer->IsActive) {
-            throw new RuntimeException('Customer nonaktif.');
+            throw OperationConflict::customerInactive();
         }
 
         $date = $batch->SnapshotDate->toDateString();
         [$snapshot, $active] = $this->snapshotState($customer->Id, $date);
         $actual = $batch->ActualUntilDate->toDateString();
+        if ($snapshot !== null) {
+            Gate::forUser($actor)->authorize(Permission::ReviseSnapshot->value);
+        }
+        if ($active?->Id !== $data['expectedVersion']) {
+            throw OperationConflict::snapshotChanged();
+        }
         DB::afterCommit(fn () => Storage::disk('local')->delete($this->prefix($batch->StagingId).'.json'));
-        if ($active?->NormalizedDataHash === $data['hash'] && $active->ActualUntilDate->toDateString() === $actual) {
+        if ($active !== null && $active->NormalizedDataHash === $data['hash'] && $active->ActualUntilDate->toDateString() === $actual) {
             return $data['counts'] + ['Duplicate' => true];
         }
-        $historicalDuplicate = $snapshot !== null && SnapshotVersion::query()->where('SnapshotId', $snapshot->Id)
-            ->where('IsDeleted', false)
-            ->where('NormalizedDataHash', $data['hash'])->where('ActualUntilDate', $actual)->exists();
-        if ($historicalDuplicate || $active?->Id !== $data['expectedVersion']) {
-            throw new RuntimeException('Versi berubah atau data sudah pernah dipublikasikan. Unggah ulang untuk membuat preview.');
-        }
+
         if ($active !== null) {
-            Gate::forUser($actor)->authorize(Permission::ReviseSnapshot->value);
             $active->forceFill(['IsActive' => false])->save();
         }
         if ($snapshot === null) {
@@ -335,8 +358,12 @@ final class OrderImport
 
         $models = $this->carModels->resolveOrCreate($actor, $customer->Id, array_column($data['sheets'], 'model'));
         foreach ($data['sheets'] as $order => $sheet) {
-            $this->persistSheet($version->Id, $models[$order]['CarModelId'], $order + 1, $sheet);
+            $this->persistSheet($version->Id, $models[$order]['CarModelId'], $order + 1, $sheet, $actor);
         }
+
+        // The snapshot, completion state, invalidation and queue tickets commit together.
+        $batch->forceFill(['Status' => 'COMPLETED'])->save();
+        app(VarianceScheduling::class)->changed($snapshot->Id, $actor);
 
         return $data['counts'] + ['Duplicate' => false];
     }
@@ -376,9 +403,14 @@ final class OrderImport
             : $active->CvVersionId;
     }
 
-    private function persistSheet(int $version, int $model, int $order, array $sheet): void
+    private function persistSheet(int $version, int $model, int $order, array $sheet, User $actor): void
     {
-        $sheetId = DB::table('dbo.SnapshotWorksheets')->insertGetId($this->audit->insertAttributes($this->audit->requireContext(), [
+        $auditContext = $this->audit->requireContext();
+        if ($auditContext->verifiedActor !== $actor->User) {
+            throw new RuntimeException('Snapshot period actor does not match the verified audit context.');
+        }
+
+        $sheetId = DB::table('dbo.SnapshotWorksheets')->insertGetId($this->audit->insertAttributes($auditContext, [
             'SnapshotVersionId' => $version, 'CarModelId' => $model, 'WorksheetName' => $sheet['name'], 'WorksheetOrder' => $order,
         ]));
         $periods = [];
@@ -386,6 +418,10 @@ final class OrderImport
             $periods[] = [
                 'SnapshotWorksheetId' => $sheetId, 'SourceColumnNumber' => $column, 'PeriodOrder' => count($periods) + 1,
                 'SrIssueDate' => $period['date'], 'EtdPort' => $period['etd'], 'SrNumber' => $period['sr'],
+                'User' => $auditContext->verifiedActor, 'Role' => $actor->Role->value,
+                'TimeChartMonth' => $period['timeChartMonth'] ?? null,
+                'TimeChartWeek' => $period['timeChartWeek'] ?? null,
+                'TimeChartYear' => $period['timeChartYear'] ?? null,
             ];
         }
         $this->insert('SnapshotPeriods', $periods);
@@ -412,22 +448,29 @@ final class OrderImport
         unset($attributes);
         if ($duplicates !== []) {
             $this->insert('SnapshotProducts', array_values($duplicates));
-            $productIds = DB::table('dbo.SnapshotProducts')->where('SnapshotWorksheetId', $sheetId)->pluck('Id', 'SourceRowNumber');
+            $duplicateProductIds = DB::table('dbo.SnapshotProducts')
+                ->where('SnapshotWorksheetId', $sheetId)
+                ->whereNotNull('DuplicateOfProductId')
+                ->pluck('Id', 'SourceRowNumber');
+            $productIds = $productIds->union($duplicateProductIds);
         }
 
-        foreach (array_chunk($sheet['products'], 30, true) as $products) {
-            $details = [];
-            foreach ($products as $row => $product) {
-                foreach ($product['details'] as $column => [$qty, $cum, $expected, $status]) {
-                    $details[] = [
-                        'SnapshotProductId' => $productIds[$row], 'SnapshotPeriodId' => $periodIds[$column],
-                        'SnapshotWorksheetId' => $sheetId, 'OriginalQty' => $qty, 'OriginalCum' => $cum,
-                        'CalculatedCum' => $expected, 'CumValidationStatus' => $status,
-                    ];
+        $details = [];
+        $maxDetailsPerInsert = $this->maxInsertRows(7);
+        foreach ($sheet['products'] as $row => $product) {
+            foreach ($product['details'] as $column => [$qty, $cum, $expected, $status]) {
+                $details[] = [
+                    'SnapshotProductId' => $productIds[$row], 'SnapshotPeriodId' => $periodIds[$column],
+                    'SnapshotWorksheetId' => $sheetId, 'OriginalQty' => $qty, 'OriginalCum' => $cum,
+                    'CalculatedCum' => $expected, 'CumValidationStatus' => $status,
+                ];
+                if (count($details) === $maxDetailsPerInsert) {
+                    $this->insert('SnapshotOrderDetails', $details);
+                    $details = [];
                 }
             }
-            $this->insert('SnapshotOrderDetails', $details);
         }
+        $this->insert('SnapshotOrderDetails', $details);
     }
 
     private function insert(string $table, array $rows): void
@@ -436,23 +479,80 @@ final class OrderImport
             return;
         }
         $context = $this->audit->requireContext();
-        foreach (array_chunk($rows, $this->audit->maxRowsPerInsert(count($rows[0]))) as $chunk) {
-            DB::table('dbo.'.$table)->insert(array_map(fn (array $row): array => $this->audit->insertAttributes($context, $row), $chunk));
+        $auditAttributes = $this->audit->insertAttributes($context);
+        $columns = array_keys($rows[0]);
+        $grammar = DB::connection()->getQueryGrammar();
+        $businessColumns = $grammar->columnize($columns);
+        $targetColumns = $grammar->columnize([...$columns, ...array_keys($auditAttributes)]);
+        $target = $grammar->wrapTable('dbo.'.$table);
+        $auditPlaceholders = implode(', ', array_fill(0, count($auditAttributes), '?'));
+        $rowPlaceholder = '('.implode(', ', array_fill(0, count($columns), '?')).')';
+        $maxRows = $this->maxInsertRows(count($columns));
+        $chunks = count($rows) > $maxRows ? array_chunk($rows, $maxRows) : [$rows];
+        foreach ($chunks as $chunk) {
+
+            $bindings = array_values($auditAttributes);
+            foreach ($chunk as $row) {
+                foreach ($columns as $column) {
+                    $bindings[] = $row[$column];
+                }
+            }
+            $values = implode(', ', array_fill(0, count($chunk), $rowPlaceholder));
+            DB::insert(
+                "INSERT INTO {$target} ({$targetColumns}) SELECT {$businessColumns}, {$auditPlaceholders} FROM (VALUES {$values}) AS [source] ({$businessColumns})",
+                $bindings,
+            );
         }
+    }
+
+    private function maxInsertRows(int $businessColumns): int
+    {
+        // Leave headroom below SQL Server's 2100 limit for driver execution parameters.
+        return intdiv(AuditService::MAX_BINDINGS - count(AuditService::COLUMNS), $businessColumns);
     }
 
     private function normalizedHash(array $sheets): string
     {
-        $content = [];
+        $hash = hash_init('sha256');
+        hash_update($hash, '[');
+        $firstSheet = true;
         foreach ($sheets as $sheet) {
-            $products = array_map(static fn (array $product): array => array_replace($product, [
-                'duplicate' => $product['duplicate'] !== null,
-                'details' => array_values($product['details']),
-            ]), $sheet['products']);
-            $content[] = [$sheet['model'], array_values($sheet['periods']), array_values($products)];
-        }
+            if (! $firstSheet) {
+                hash_update($hash, ',');
+            }
+            $firstSheet = false;
 
-        return hash('sha256', json_encode($content, JSON_THROW_ON_ERROR));
+            hash_update($hash, '['.json_encode($sheet['model'], JSON_THROW_ON_ERROR).',[');
+            $firstPeriod = true;
+            foreach ($sheet['periods'] as $period) {
+                if (! $firstPeriod) {
+                    hash_update($hash, ',');
+                }
+                $firstPeriod = false;
+
+                hash_update($hash, json_encode($period, JSON_THROW_ON_ERROR));
+            }
+
+            hash_update($hash, '],[');
+            $firstProduct = true;
+            foreach ($sheet['products'] as $product) {
+                if (! $firstProduct) {
+                    hash_update($hash, ',');
+                }
+                $firstProduct = false;
+
+                $normalizedProduct = array_replace($product, [
+                    'duplicate' => $product['duplicate'] !== null,
+                    'details' => array_values($product['details']),
+                ]);
+                hash_update($hash, json_encode($normalizedProduct, JSON_THROW_ON_ERROR));
+            }
+
+            hash_update($hash, ']]');
+        }
+        hash_update($hash, ']');
+
+        return hash_final($hash);
     }
 
     private function counts(array $data): array

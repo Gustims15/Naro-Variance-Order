@@ -18,7 +18,9 @@
     </div>
 
     <nav class="sidebar-nav" aria-label="Menu utama">
-        <p class="sidebar-nav-label">MENU</p>
+        @canany([Permission::ViewDashboard->value, Permission::ImportOrders->value])
+            <p class="sidebar-nav-label">MENU</p>
+        @endcanany
 
         @can(Permission::ViewDashboard->value)
         <a href="{{ route('dashboard') }}"
@@ -46,7 +48,9 @@
         </a>
         @endcan
 
-        <p class="sidebar-nav-label sidebar-section-label">MASTER DATA</p>
+        @canany([Permission::ManageCustomers->value, Permission::ViewMasterCv->value])
+            <p class="sidebar-nav-label sidebar-section-label">MASTER DATA</p>
+        @endcanany
 
         @can(Permission::ManageCustomers->value)
             <a href="{{ route('customers.index') }}"
@@ -71,9 +75,11 @@
         </a>
         @endcan
 
-        @can(Permission::ManageUsers->value)
+        @canany([Permission::ManageUsers->value, Permission::ViewActivityLogs->value])
             <p class="sidebar-nav-label sidebar-section-label">ADMINISTRASI</p>
+        @endcanany
 
+        @can(Permission::ManageUsers->value)
             <a href="{{ route('users.index') }}"
                class="menu-link {{ $usersActive ? 'active' : '' }}"
                @if ($usersActive) aria-current="page" @endif>

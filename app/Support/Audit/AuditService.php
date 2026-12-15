@@ -17,6 +17,8 @@ final class AuditService
 
     public const int MAX_BINDINGS = 2000;
 
+    public const int SQL_SERVER_MAX_BINDINGS = 2100;
+
     private ?AuditContext $context = null;
 
     private int $recordedFailures = 0;
@@ -93,14 +95,18 @@ final class AuditService
         ]);
     }
 
-    public function maxRowsPerInsert(int $businessBindingsPerRow, int $reservedBindings = 0): int
-    {
-        if ($businessBindingsPerRow < 0 || $businessBindingsPerRow > self::MAX_BINDINGS - count(self::COLUMNS)
-            || $reservedBindings < 0 || $reservedBindings > self::MAX_BINDINGS - $businessBindingsPerRow - count(self::COLUMNS)) {
+    public function maxRowsPerInsert(
+        int $businessBindingsPerRow,
+        int $reservedBindings = 0,
+        int $maxBindings = self::MAX_BINDINGS,
+    ): int {
+        if ($maxBindings < count(self::COLUMNS) || $maxBindings > self::SQL_SERVER_MAX_BINDINGS || $businessBindingsPerRow < 0
+            || $businessBindingsPerRow > $maxBindings - count(self::COLUMNS)
+            || $reservedBindings < 0 || $reservedBindings > $maxBindings - $businessBindingsPerRow - count(self::COLUMNS)) {
             throw new InvalidArgumentException('The batch cannot fit one audited row within the SQL binding limit.');
         }
 
-        return intdiv(self::MAX_BINDINGS - $reservedBindings, $businessBindingsPerRow + count(self::COLUMNS));
+        return intdiv($maxBindings - $reservedBindings, $businessBindingsPerRow + count(self::COLUMNS));
     }
 
     /**

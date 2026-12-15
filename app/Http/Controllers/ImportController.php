@@ -145,7 +145,12 @@ class ImportController extends Controller
             'file.extensions' => 'Ekstensi file harus .xlsx, .xls, atau .xlsm.',
             'file.max' => 'Ukuran file melebihi batas maksimal 8 MiB.',
         ]);
-        $batch = $imports->stage($request->user(), (int) $input['customer_id'], $input['snapshot_date'], $input['file']);
+        $batch = $imports->stage(
+            $request->user(),
+            (int) $input['customer_id'],
+            $input['snapshot_date'],
+            $input['file'],
+        );
 
         return redirect()->route('imports.index', ['batch' => $batch->Id]);
     }
@@ -187,7 +192,11 @@ class ImportController extends Controller
     public function status(Request $request, int $batch): JsonResponse
     {
         Gate::authorize(Permission::ImportOrders->value);
-        $operation = $this->owned($request, $batch);
+        $this->validateBatchId($batch);
+        $operation = ImportBatch::query()
+            ->select(['Id', 'UserId', 'Status', 'IsDeleted', 'ExpiredAt'])
+            ->where('UserId', $request->user()->Id)
+            ->findOrFail($batch);
 
         return response()->json([
             'status' => $operation->IsDeleted ? 'deleted' : $operation->statusKey(),

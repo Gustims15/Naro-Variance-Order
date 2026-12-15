@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Enums\UserRole;
+use App\Enums\Permission;
 use App\Models\Concerns\HasBusinessColumns;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -134,12 +134,12 @@ class ImportBatch extends Model
 
     public function canBeDeletedBy(User $actor): bool
     {
-        if (! $this->isDeletable() || $this->UserId !== $actor->Id) {
+        if (! $actor->can(Permission::ImportOrders->value) || ! $this->isDeletable() || $this->UserId !== $actor->Id) {
             return false;
         }
 
         if ($this->Status === 'COMPLETED') {
-            return $actor->Role === UserRole::SuperAdmin;
+            return $actor->can(Permission::DeleteCompletedOrders->value);
         }
 
         return true;

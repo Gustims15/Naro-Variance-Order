@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
-use App\Enums\UserRole;
 use App\Models\ActivityLog;
 use App\Models\User;
 use App\Support\Audit\AuditService;
@@ -73,15 +72,7 @@ class ActivityLogController extends Controller
     private function visibleTo(User $actor): Builder
     {
         Gate::forUser($actor)->authorize(Permission::ViewActivityLogs->value);
-        $query = ActivityLog::query()->where('Module', '<>', 'navigation');
 
-        if ($actor->Role === UserRole::Admin) {
-            $query->where(fn (Builder $visible): Builder => $visible
-                ->where('Role', UserRole::Staff->value)
-                ->orWhere(fn (Builder $own): Builder => $own->where('UserId', $actor->Id)
-                    ->where('Role', UserRole::Admin->value)));
-        }
-
-        return $query;
+        return ActivityLog::query()->where('Module', '<>', 'navigation');
     }
 }

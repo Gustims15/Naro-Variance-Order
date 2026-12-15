@@ -294,14 +294,21 @@ export function initImportPage() {
 
     const statusNodes = Array.from(page.querySelectorAll('[data-import-status]'));
     if (statusNodes.length > 0) {
+        const pollDelay = 1000;
+        const retryDelay = 3000;
         const poll = async () => {
             let needsMorePolling = false;
+            let nextDelay = pollDelay;
             for (const node of statusNodes) {
                 const url = node.dataset.importStatus;
                 if (!url) continue;
                 try {
                     const response = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-                    if (!response.ok) continue;
+                    if (!response.ok) {
+                        needsMorePolling = true;
+                        nextDelay = retryDelay;
+                        continue;
+                    }
                     const current = await response.json();
                     if (current.label) node.textContent = current.label;
                     if (current.status) node.dataset.status = current.status;
@@ -312,12 +319,13 @@ export function initImportPage() {
                     needsMorePolling = true;
                 } catch {
                     needsMorePolling = true;
+                    nextDelay = retryDelay;
                 }
             }
             if (needsMorePolling) {
-                window.setTimeout(poll, 3000);
+                window.setTimeout(poll, nextDelay);
             }
         };
-        window.setTimeout(poll, 3000);
+        window.setTimeout(poll, pollDelay);
     }
 }

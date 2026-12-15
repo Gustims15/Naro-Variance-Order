@@ -11,8 +11,8 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Exception;
 use PhpOffice\PhpSpreadsheet\IOFactory;
-use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use RuntimeException;
@@ -25,6 +25,18 @@ final class OrderWorkbookReader
 
     private const int MAX_WORKBOOK_AREA = 120000;
 
+    private const array HEADER_LABELS = [
+        'PRODUCTNO' => 'product', 'PRODUCTNUMBER' => 'product', 'PRODNO' => 'product',
+        'CARNAME' => 'car', 'CARMODEL' => 'car', 'FAMILY' => 'family', 'JIGTYPE' => 'jig', 'LINENO' => 'line',
+        'LINENUMBER' => 'line', 'ITEM' => 'item', 'SRNO' => 'sr', 'SRISSUEDATE' => 'date',
+        'TIMECHARTMONTH' => 'timeChartMonth',
+        'ETD' => 'etd', 'ETDPORT' => 'etd', 'OPENINGBALANCE' => 'opening',
+    ];
+
+    private const array METADATA_LIMITS = ['car' => 100, 'family' => 100, 'jig' => 100, 'line' => 50];
+
+    private const array GROUPED_METADATA = ['car', 'family'];
+
     /** @var array<int, string> */
     private array $decimalValues = [];
 
@@ -35,109 +47,86 @@ final class OrderWorkbookReader
     {
         $this->decimalValues = [];
         $calendar = Date::getExcelCalendar();
-        try {
-            $format = IOFactory::identify($path, [IOFactory::READER_XLSX, IOFactory::READER_XLS]);
-            if ($format === IOFactory::READER_XLSX) {
-                (new CvWorkbookLayout)->checkArchive($path);
-            }
-
-            $reader = IOFactory::createReader($format);
-            $reader->setReadEmptyCells(false);
-            if ($reader instanceof Xlsx) {
-                $reader->setIgnoreRowsWithNoCells(true);
-            }
-            $info = $reader->listWorksheetInfo($path);
-            $areas = array_map(static fn (array $sheet): int => $sheet['totalRows'] * $sheet['totalColumns'], $info);
-            if (count($info) > self::MAX_SHEETS || array_sum($areas) > self::MAX_WORKBOOK_AREA
-                || ($areas !== [] && max($areas) > self::MAX_SHEET_AREA)) {
-                throw ValidationException::withMessages(['file' => 'Workbook melebihi kapasitas impor yang diuji. Pisahkan worksheet atau hapus area kosong yang ikut tersimpan.']);
-            }
-        } catch (Exception) {
-            throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
-        }
+        $workbook = null;
 
         try {
-            $sheets = $issues = $dates = $models = [];
-            // Legacy previews scan the first 100 rows for headers; keep styles for merged cells and identifiers.
-            $filter = new class implements IReadFilter
-            {
-                public int $lastRow = 100;
-
-                public array $columns = [];
-
-                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
-                {
-                    return isset($this->columns[$columnAddress]) && $row <= $this->lastRow;
+            try {
+                $format = IOFactory::identify($path, [IOFactory::READER_XLSX, IOFactory::READER_XLS]);
+                if ($format === IOFactory::READER_XLSX) {
+                    (new CvWorkbookLayout)->checkArchive($path);
                 }
-            };
-            $reader->setReadFilter($filter);
-            foreach ($info as ['worksheetName' => $name, 'totalRows' => $lastRow, 'totalColumns' => $lastColumn]) {
-                $this->mergeRanges = [];
-                $filter->lastRow = min(100, $lastRow);
-                $filter->columns = [];
-                for ($column = 1; $column <= $lastColumn; $column++) {
-                    $filter->columns[Coordinate::stringFromColumnIndex($column)] = true;
+
+                $reader = IOFactory::createReader($format);
+                $reader->setReadEmptyCells(false);
+                if ($reader instanceof Xlsx) {
+                    $reader->setIgnoreRowsWithNoCells(true);
                 }
-                $workbook = $reader->setLoadSheetsOnly($name)->load($path);
-                try {
-                    Date::setExcelCalendar($workbook->getExcelCalendar());
+                $info = $reader->listWorksheetInfo($path);
+                $areas = array_map(static fn (array $sheet): int => $sheet['totalRows'] * $sheet['totalColumns'], $info);
+                if (count($info) > self::MAX_SHEETS || array_sum($areas) > self::MAX_WORKBOOK_AREA
+                    || ($areas !== [] && max($areas) > self::MAX_SHEET_AREA)) {
+                    throw ValidationException::withMessages(['file' => 'Workbook melebihi kapasitas impor yang diuji. Pisahkan worksheet atau hapus area kosong yang ikut tersimpan.']);
+                }
+            } catch (Exception) {
+                throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
+            }
+
+            try {
+                $workbook = $reader->load($path);
+            } catch (Exception) {
+                throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
+            }
+
+            try {
+                Date::setExcelCalendar($workbook->getExcelCalendar());
+                $sheets = $issues = $dates = $models = [];
+                foreach ($info as ['worksheetName' => $name]) {
+                    $this->mergeRanges = [];
                     $sheet = $workbook->getSheetByName($name);
-                    if ($sheet === null || ($layout = $this->layout($sheet)) === []) {
-                        continue;
-                    }
-                    $model = CarModelName::normalize($name);
-                    $modelKey = mb_strtolower($model);
-                    if (isset($models[$modelKey])) {
-                        throw new RuntimeException('Model Type ganda dalam workbook.');
-                    }
-                    $models[$modelKey] = true;
-                    $periods = $this->periods($sheet, $layout, $snapshotDate);
-                    $columns = [1, ...array_column($layout, 1), ...array_keys($periods)];
-                    $metadataColumns = array_column(array_intersect_key($layout, array_flip(['car', 'family', 'jig', 'line'])), 1);
-                    if ($metadataColumns !== []) {
-                        foreach ($sheet->getMergeCells() as $merge) {
-                            [[$left, $top], [$right]] = Coordinate::rangeBoundaries($merge);
-                            if ($top > $layout['product'][0] && array_filter($metadataColumns, static fn (int $column): bool => $left <= $column && $column <= $right)) {
-                                $columns[] = $left;
-                            }
+                    try {
+                        if ($sheet === null) {
+                            throw new RuntimeException('Worksheet tercantum dalam workbook tetapi tidak dapat dibaca.');
                         }
-                    }
-                    $workbook->disconnectWorksheets();
-                    unset($sheet, $workbook);
-                    gc_collect_cycles();
+                        $layout = $this->layout($sheet);
+                        if ($layout === []) {
+                            $issues[] = $this->issue('WARNING', 'UNRECOGNIZED_WORKSHEET', $name, null, null,
+                                'Worksheet tidak diimpor karena header order tidak dikenali. Periksa isi worksheet sebelum melanjutkan.');
 
-                    $filter->lastRow = $lastRow;
-                    $filter->columns = array_fill_keys(array_map(Coordinate::stringFromColumnIndex(...), $columns), true);
-                    $workbook = $reader->load($path);
-                    $sheet = $workbook->getSheetByName($name);
-                    $products = $this->products($sheet, $layout, $periods, $issues);
-                    if ($products === []) {
-                        throw new RuntimeException('Worksheet order tidak berisi Product No.');
+                            continue;
+                        }
+                        $model = CarModelName::normalize($name);
+                        $modelKey = mb_strtolower($model);
+                        if (isset($models[$modelKey])) {
+                            throw new RuntimeException('Model Type ganda dalam workbook.');
+                        }
+                        $models[$modelKey] = true;
+                        $periods = $this->periods($sheet, $layout, $snapshotDate, $issues);
+                        $products = $this->products($sheet, $layout, $periods, $issues);
+                        if ($products === []) {
+                            throw new RuntimeException('Worksheet order tidak berisi Product No.');
+                        }
+                        foreach ($periods as $period) {
+                            $dates[$period['date']] = true;
+                        }
+                        $sheets[] = compact('name', 'model', 'periods', 'products');
+                    } catch (RuntimeException|ValidationException|\InvalidArgumentException $exception) {
+                        $issues[] = $this->issue('ERROR', 'STRUCTURE', $name, null, null, $exception->getMessage());
                     }
-                    foreach ($periods as $period) {
-                        $dates[$period['date']] = true;
-                    }
-                    $sheets[] = compact('name', 'model', 'periods', 'products');
-                } catch (RuntimeException|ValidationException|\InvalidArgumentException $exception) {
-                    $issues[] = $this->issue('ERROR', 'STRUCTURE', $name, null, null, $exception->getMessage());
-                } finally {
-                    if (isset($workbook)) {
-                        $workbook->disconnectWorksheets();
-                    }
-                    unset($sheet, $workbook);
-                    gc_collect_cycles();
                 }
-            }
-            if ($sheets === [] && $issues === []) {
-                $issues[] = $this->issue('ERROR', 'NO_ORDER', null, null, null, 'Tidak ditemukan worksheet dengan header order.');
-            }
-            $dates = array_keys($dates);
-            sort($dates);
+                if ($sheets === []) {
+                    $issues[] = $this->issue('ERROR', 'NO_ORDER', null, null, null, 'Tidak ditemukan worksheet dengan header order.');
+                }
+                $dates = array_keys($dates);
+                sort($dates);
 
-            return compact('sheets', 'dates', 'issues');
-        } catch (Exception) {
-            throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
+                return compact('sheets', 'dates', 'issues');
+            } catch (Exception) {
+                throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
+            }
         } finally {
+            if ($workbook !== null) {
+                $workbook->disconnectWorksheets();
+            }
             Date::setExcelCalendar($calendar);
         }
     }
@@ -145,19 +134,13 @@ final class OrderWorkbookReader
     private function layout(Worksheet $sheet): array
     {
         $layout = [];
-        $labels = [
-            'PRODUCTNO' => 'product', 'PRODUCTNUMBER' => 'product', 'PRODNO' => 'product',
-            'CARNAME' => 'car', 'FAMILY' => 'family', 'JIGTYPE' => 'jig', 'LINENO' => 'line',
-            'LINENUMBER' => 'line', 'ITEM' => 'item', 'SRNO' => 'sr', 'SRISSUEDATE' => 'date',
-            'ETD' => 'etd', 'ETDPORT' => 'etd', 'OPENINGBALANCE' => 'opening',
-        ];
         foreach ($sheet->getRowIterator(1, min(100, $sheet->getHighestDataRow())) as $row) {
             foreach ($row->getCellIterator('A', 'AD', true) as $cell) {
                 $value = $cell->getValue();
                 if (! is_string($value)) {
                     continue;
                 }
-                $key = $labels[preg_replace('/[^A-Z0-9]/', '', strtoupper($value))] ?? null;
+                $key = self::HEADER_LABELS[preg_replace('/[^A-Z0-9]/', '', strtoupper($value))] ?? null;
                 if ($key !== null && ! isset($layout[$key])) {
                     $layout[$key] = [$cell->getRow(), Coordinate::columnIndexFromString($cell->getColumn())];
                 }
@@ -170,22 +153,59 @@ final class OrderWorkbookReader
         return isset($layout['product']) || isset($layout['date']) || isset($layout['car'], $layout['family'], $layout['item']) ? $layout : [];
     }
 
-    private function periods(Worksheet $sheet, array $layout, string $snapshot): array
+    private function periods(Worksheet $sheet, array $layout, string $snapshot, array &$issues): array
     {
         if (! isset($layout['product'], $layout['date'])) {
             throw new RuntimeException('Header Product No dan SR ISSUE DATE wajib ada pada worksheet order.');
         }
         [$row, $start] = $layout['date'];
-        $last = Coordinate::columnIndexFromString($sheet->getHighestDataColumn());
+
+        $last = Coordinate::columnIndexFromString(
+            $sheet->getHighestDataColumn()
+        );
+        // Cari batas akhir periode berdasarkan header Route No.
+        for ($column = $start + 1; $column <= $last; $column++) {
+            $header = $this->value(
+                $sheet,
+                $column,
+                $layout['product'][0]
+            );
+
+            if (! is_string($header)) {
+                continue;
+            }
+
+            $normalized = preg_replace(
+                '/[^A-Z0-9]/',
+                '',
+                strtoupper($header)
+            );
+
+            if ($normalized === 'ROUTENO') {
+                $last = $column - 1;
+                break;
+            }
+        }
+
         $parts = [];
         $offset = 0;
         $previousMonth = null;
         $baseYear = null;
+        $periodStarted = false;
         for ($column = $start + 1; $column <= $last; $column++) {
             $value = $this->value($sheet, $column, $row);
+
             if ($value === null || $value === '') {
+                if ($periodStarted) {
+                    $this->assertEmptyUndatedColumn(
+                        $sheet, $layout, $column, $row
+                    );
+                }
+
                 continue;
             }
+            $periodStarted = true;
+
             $location = Coordinate::stringFromColumnIndex($column).$row;
             [$month, $day, $year] = $this->dateParts($value, $location);
             $offset += (int) ($previousMonth !== null && $month < $previousMonth);
@@ -260,7 +280,131 @@ final class OrderWorkbookReader
             $periods[$column] = compact('date', 'etd', 'sr');
         }
 
+        if (isset($layout['timeChartMonth'])) {
+            $periods = $this->timeChartMetadata($sheet, $layout, $periods, $issues);
+        }
+
         return $periods;
+    }
+
+    private function timeChartMetadata(Worksheet $sheet, array $layout, array $periods, array &$issues): array
+    {
+        [$monthRow] = $layout['timeChartMonth'];
+        $weekRow = $layout['product'][0];
+        $offsets = [];
+        $monthOffset = 0;
+        $previousMonth = null;
+        $baseYear = null;
+        $yearSequenceValid = true;
+        $uncertainColumn = null;
+        $invalidMonthColumn = null;
+        $invalidWeekColumn = null;
+
+        foreach ($periods as $column => $period) {
+            $month = $this->headerInteger($this->value($sheet, $column, $monthRow, true), 1, 12);
+            $week = $this->headerInteger($this->value($sheet, $column, $weekRow, true), 1, 6);
+            $periods[$column]['timeChartMonth'] = $month;
+            $periods[$column]['timeChartWeek'] = $week;
+
+            if ($week === null) {
+                $invalidWeekColumn ??= $column;
+            }
+            if ($month === null) {
+                $invalidMonthColumn ??= $column;
+                $uncertainColumn ??= $column;
+                $yearSequenceValid = false;
+                $offsets[$column] = $monthOffset;
+
+                continue;
+            }
+
+            if ($previousMonth !== null && $month < $previousMonth) {
+                $monthOffset++;
+            }
+            $previousMonth = $month;
+            $offsets[$column] = $monthOffset;
+
+            if (! $yearSequenceValid) {
+                continue;
+            }
+
+            $year = $this->chartYearFromSourceDate($period['date'], $month);
+            if ($year === null) {
+                $uncertainColumn ??= $column;
+                $yearSequenceValid = false;
+
+                continue;
+            }
+
+            $candidateBaseYear = $year - $monthOffset;
+            if ($baseYear === null) {
+                $baseYear = $candidateBaseYear;
+            } elseif ($candidateBaseYear !== $baseYear) {
+                $uncertainColumn ??= $column;
+                $yearSequenceValid = false;
+            }
+        }
+
+        if ($invalidMonthColumn !== null) {
+            $issues[] = $this->issue(
+                'WARNING',
+                'TIME_CHART_MONTH_INVALID',
+                $sheet->getTitle(),
+                $monthRow,
+                $invalidMonthColumn,
+                'TIME CHART MONTH tidak valid; metadata bulan disimpan sebagai NULL.'
+            );
+        }
+        if ($invalidWeekColumn !== null) {
+            $issues[] = $this->issue(
+                'WARNING',
+                'TIME_CHART_WEEK_INVALID',
+                $sheet->getTitle(),
+                $weekRow,
+                $invalidWeekColumn,
+                'Nomor minggu pada header sumber tidak valid; metadata minggu disimpan sebagai NULL.'
+            );
+        }
+
+        foreach ($periods as $column => &$period) {
+            $period['timeChartYear'] = $yearSequenceValid && $baseYear !== null
+                ? $baseYear + $offsets[$column]
+                : null;
+        }
+        unset($period);
+
+        if (! $yearSequenceValid || $baseYear === null) {
+            $issues[] = $this->issue(
+                'WARNING',
+                'TIME_CHART_YEAR_UNCERTAIN',
+                $sheet->getTitle(),
+                $layout['date'][0],
+                $uncertainColumn ?? array_key_first($periods),
+                'Tahun TIME CHART MONTH tidak dapat dipastikan dari tanggal SR ISSUE DATE dan urutan bulan; metadata tahun disimpan sebagai NULL.'
+            );
+        }
+
+        return $periods;
+    }
+
+    private function assertEmptyUndatedColumn(Worksheet $sheet, array $layout, int $column, int $dateRow): void
+    {
+        // Identity/Item columns may sit to the right of the SR ISSUE DATE label.
+        foreach (['product', 'car', 'family', 'jig', 'line', 'item', 'opening'] as $key) {
+            if (isset($layout[$key]) && $layout[$key][1] === $column) {
+                return;
+            }
+        }
+
+        $letter = Coordinate::stringFromColumnIndex($column);
+        $last = $sheet->getHighestDataRow();
+        for ($row = $layout['product'][0] + 1; $row <= $last; $row++) {
+            $value = $this->value($sheet, $column, $row);
+            if ($value !== null && $value !== '') {
+                throw new RuntimeException('SR ISSUE DATE kosong pada '.$letter.$dateRow
+                    .', tetapi kolom Qty/Cum berisi data pada '.$letter.$row.'.');
+            }
+        }
     }
 
     private function products(Worksheet $sheet, array $layout, array $periods, array &$issues): array
@@ -268,31 +412,72 @@ final class OrderWorkbookReader
         [$header, $productColumn] = $layout['product'];
         $products = $seen = $group = [];
         $last = $sheet->getHighestDataRow();
+        $periodColumns = array_keys($periods);
         for ($row = $header + 1; $row <= $last; $row++) {
             $metadata = [];
             try {
-                foreach (['car' => 100, 'family' => 100, 'jig' => 100, 'line' => 50] as $key => $limit) {
+                foreach (self::METADATA_LIMITS as $key => $limit) {
                     $metadata[$key] = isset($layout[$key]) ? $this->text($sheet, $layout[$key][1], $row, $limit, true) : null;
                 }
-                if (strcasecmp($metadata['family'] ?? '', 'TOTAL') === 0) {
-                    unset($group['family']);
+                $raw = $this->text($sheet, $productColumn, $row, 100, productNo: true);
+                // Abaikan pasangan baris ringkasan SR dan persentase.
+                // Contoh ISUZU: 11/2SR diikuti baris 100%, 101%, dst.
+                if (
+                    $raw !== null
+                    && preg_match('/^\d{1,2}\/\d{1,2}\s*SR$/i', trim($raw)) === 1
+                    && $row < $last
+                ) {
+                    $percentageRow = $row + 1;
+                    $hasPercentage = false;
+                    $onlyPercentages = true;
+
+                    foreach ($periodColumns as $column) {
+                        $cell = $sheet->getCell(
+                            Coordinate::stringFromColumnIndex($column).$percentageRow
+                        );
+
+                        $value = trim((string) $cell->getFormattedValue());
+
+                        if ($value === '') {
+                            continue;
+                        }
+
+                        if (preg_match('/^\d+(?:[.,]\d+)?\s*%$/', $value) !== 1) {
+                            $onlyPercentages = false;
+                            break;
+                        }
+
+                        $hasPercentage = true;
+                    }
+
+                    if ($hasPercentage && $onlyPercentages) {
+                        $row = $percentageRow;
+
+                        continue;
+                    }
+                }
+
+                if ($raw === null && $this->isTotalRow($sheet, $layout, $row)) {
+                    if (strcasecmp($metadata['family'] ?? '', 'TOTAL') === 0
+                        && strcasecmp($metadata['car'] ?? '', 'TOTAL') !== 0
+                        && strcasecmp($this->text($sheet, 1, $row, 100) ?? '', 'TOTAL') !== 0) {
+                        unset($group['family']);
+                    } else {
+                        unset($group['car'], $group['family']);
+                    }
 
                     continue;
                 }
-                foreach (['car', 'family'] as $key) {
-                    if ($metadata[$key] !== null) {
+                foreach (self::GROUPED_METADATA as $key) {
+                    if (strcasecmp($metadata[$key] ?? '', 'TOTAL') === 0) {
+                        unset($group[$key]);
+                    } elseif ($metadata[$key] !== null) {
                         $group[$key] = $metadata[$key];
                     }
                     $metadata[$key] ??= $group[$key] ?? null;
                 }
-                $raw = $this->text($sheet, $productColumn, $row, 100);
                 if ($raw === null) {
-                    if (strcasecmp($this->text($sheet, 1, $row, 100) ?? '', 'TOTAL') === 0) {
-                        unset($group['car'], $group['family']);
-
-                        continue;
-                    }
-                    foreach (array_keys($periods) as $column) {
+                    foreach ($periodColumns as $column) {
                         if ($this->value($sheet, $column, $row) !== null) {
                             $issues[] = $this->issue('ERROR', 'ORPHAN_QTY', $sheet->getTitle(), $row, $column,
                                 'Baris periode tidak terhubung ke Product No atau pasangan Cum.');
@@ -303,17 +488,31 @@ final class OrderWorkbookReader
                     continue;
                 }
                 $product = CvIdentifier::productNo($raw);
+                $qtyItem = isset($layout['item']) ? $this->text($sheet, $layout['item'][1], $row, 100) : null;
+                if ($qtyItem !== null && ! in_array(strtoupper($qtyItem), ['QTY', 'QUANTITY'], true)) {
+                    throw new RuntimeException('Label Item pada baris Product No bukan Qty; pasangan Qty/Cum perlu diperiksa.');
+                }
                 $cumRow = null;
-                if ($row < $last && $this->text($sheet, $productColumn, $row + 1, 100) === null) {
+                $cumValues = [];
+                if ($row < $last && $this->text($sheet, $productColumn, $row + 1, 100, productNo: true) === null
+                    && ! $this->isTotalRow($sheet, $layout, $row + 1)) {
                     $item = isset($layout['item']) ? $this->text($sheet, $layout['item'][1], $row + 1, 100) : null;
-                    $family = isset($layout['family']) ? $this->text($sheet, $layout['family'][1], $row + 1, 100) : null;
                     $hasValues = false;
-                    foreach (array_keys($periods) as $column) {
-                        $hasValues = $hasValues || $this->value($sheet, $column, $row + 1) !== null;
+                    foreach ($periodColumns as $column) {
+                        $cumValues[$column] = $this->value($sheet, $column, $row + 1);
+                        if ($cumValues[$column] !== null) {
+                            $hasValues = true;
+                            break;
+                        }
                     }
-                    if (strcasecmp($family ?? '', 'TOTAL') !== 0
-                        && ($item === null ? $hasValues : in_array(strtoupper($item), ['CUM', 'CUMULATIVE'], true))) {
+                    if ($item !== null && in_array(strtoupper($item), ['CUM', 'CUMULATIVE'], true)) {
                         $cumRow = $row + 1;
+                    } elseif ($item === null && $hasValues && ! isset($layout['item'])) {
+                        $cumRow = $row + 1;
+                    } elseif ($hasValues || $item !== null) {
+                        $issues[] = $this->issue('ERROR', 'AMBIGUOUS_CUM_PAIR', $sheet->getTitle(), $row + 1,
+                            $layout['item'][1] ?? $productColumn,
+                            'Baris setelah Qty tidak memiliki label Cum yang valid; data tidak dipasangkan otomatis.', $product);
                     }
                 }
                 $opening = isset($layout['opening']) ? $this->number($this->value($sheet, $layout['opening'][1], $row)) : null;
@@ -321,7 +520,7 @@ final class OrderWorkbookReader
                 $running = $opening ?? 0;
                 $chain = true;
                 $details = [];
-                foreach ($periods as $column => $period) {
+                foreach ($periodColumns as $column) {
                     $qty = $cum = null;
                     try {
                         $qty = $this->number($this->value($sheet, $column, $row));
@@ -329,7 +528,10 @@ final class OrderWorkbookReader
                         $issues[] = $this->issue('ERROR', 'INVALID_QTY', $sheet->getTitle(), $row, $column, 'Qty harus berupa angka dengan maksimal tiga desimal.', $product);
                     }
                     try {
-                        $cum = $cumRow === null ? null : $this->number($this->value($sheet, $column, $cumRow));
+                        $cumValue = $cumRow === null
+                            ? null
+                            : (array_key_exists($column, $cumValues) ? $cumValues[$column] : $this->value($sheet, $column, $cumRow));
+                        $cum = $this->number($cumValue);
                     } catch (RuntimeException) {
                         $issues[] = $this->issue('ERROR', 'INVALID_CUM', $sheet->getTitle(), $cumRow, $column, 'Cum harus berupa angka dengan maksimal tiga desimal.', $product);
                     }
@@ -356,7 +558,12 @@ final class OrderWorkbookReader
                     if ($status !== 'VALID') {
                         $issues[] = $this->issue('WARNING', $status, $sheet->getTitle(), $cumRow ?? $row, $column, 'Cum kosong, berbeda, atau belum dapat diverifikasi.', $product);
                     }
-                    array_push($details, $this->decimal($qty), $this->decimal($cum), $this->decimal($expected), $status);
+                    $details[$column] = [
+                        $this->decimal($qty),
+                        $this->decimal($cum),
+                        $this->decimal($expected),
+                        $status,
+                    ];
                 }
                 $fingerprint = hash('sha256', json_encode([$metadata, $opening, $details], JSON_THROW_ON_ERROR));
                 $duplicate = $seen[$product][0] ?? null;
@@ -378,16 +585,38 @@ final class OrderWorkbookReader
         return $products;
     }
 
+    private function isTotalRow(Worksheet $sheet, array $layout, int $row): bool
+    {
+        $columns = [1];
+        foreach (['car', 'family'] as $key) {
+            if (isset($layout[$key])) {
+                $columns[] = $layout[$key][1];
+            }
+        }
+        foreach (array_unique($columns) as $column) {
+            if (strcasecmp($this->text($sheet, $column, $row, 100) ?? '', 'TOTAL') === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function value(Worksheet $sheet, int $column, int $row, bool $merged = false): mixed
     {
         $coordinate = Coordinate::stringFromColumnIndex($column).$row;
-        if ($merged && (! $sheet->cellExists($coordinate) || $sheet->getCell($coordinate)->getValue() === null)) {
-            $coordinate = $this->mergeAnchor($sheet, $column, $row) ?? $coordinate;
+        $cell = null;
+        if ($merged) {
+            $cell = $sheet->cellExists($coordinate) ? $sheet->getCell($coordinate) : null;
+            if ($cell === null || $cell->getValue() === null) {
+                $coordinate = $this->mergeAnchor($sheet, $column, $row) ?? $coordinate;
+                $cell = null;
+            }
         }
-        if (! $sheet->cellExists($coordinate)) {
+        $cell ??= $sheet->cellExists($coordinate) ? $sheet->getCell($coordinate) : null;
+        if ($cell === null) {
             return null;
         }
-        $cell = $sheet->getCell($coordinate);
         if ($cell->getDataType() === DataType::TYPE_FORMULA && $cell->getOldCalculatedValue() === null) {
             throw new RuntimeException('Formula tanpa hasil tersimpan pada '.$coordinate.'.');
         }
@@ -427,9 +656,22 @@ final class OrderWorkbookReader
         return null;
     }
 
-    private function text(Worksheet $sheet, int $column, int $row, int $limit, bool $merged = false): ?string
+    private function text(Worksheet $sheet, int $column, int $row, int $limit, bool $merged = false, bool $productNo = false): ?string
     {
         $value = $this->value($sheet, $column, $row, $merged);
+        if ($productNo) {
+            $coordinate = Coordinate::stringFromColumnIndex($column).$row;
+            $type = $sheet->cellExists($coordinate) ? $sheet->getCell($coordinate)->getDataType() : null;
+            if (in_array($type, [DataType::TYPE_BOOL, DataType::TYPE_ERROR], true) || is_bool($value)
+                || ($type === DataType::TYPE_FORMULA && is_string($value) && isset(DataType::getErrorCodes()[$value]))) {
+                throw new RuntimeException('Product No tidak boleh berupa boolean atau error Excel pada '.$coordinate.'.');
+            }
+            if ($value instanceof RichText) {
+                $value = $value->getPlainText();
+            } elseif ($value !== null && ! is_string($value) && ! is_int($value) && ! is_float($value)) {
+                throw new RuntimeException('Tipe sel Product No tidak valid pada '.$coordinate.'.');
+            }
+        }
         if (is_numeric($value) && ! is_string($value)) {
             $cell = $sheet->getCell([$column, $row]);
             $mask = $cell->getStyle()->getNumberFormat()->getFormatCode();
@@ -477,6 +719,33 @@ final class OrderWorkbookReader
         }
 
         return sprintf('%04d-%02d-%02d', $year, $month, $day);
+    }
+
+    private function headerInteger(mixed $value, int $minimum, int $maximum): ?int
+    {
+        if ((! is_int($value) && ! is_float($value) && ! is_string($value))
+            || (is_string($value) && trim($value) === '')
+            || ! is_numeric($value)) {
+            return null;
+        }
+
+        $number = (float) $value;
+        if (! is_finite($number) || floor($number) !== $number || $number < $minimum || $number > $maximum) {
+            return null;
+        }
+
+        return (int) $number;
+    }
+
+    private function chartYearFromSourceDate(string $sourceDate, int $month): ?int
+    {
+        $date = new DateTimeImmutable($sourceDate);
+        $year = (int) $date->format('Y');
+        if ($month < (int) $date->format('n')) {
+            $year++;
+        }
+
+        return $year <= 9999 ? $year : null;
     }
 
     private function number(mixed $value): ?int
