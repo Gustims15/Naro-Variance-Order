@@ -2,9 +2,12 @@
 
 namespace App\Support\Monthly;
 
+use App\Enums\Permission;
+use App\Models\Customer;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 final class MonthlyReportDataProvider
 {
@@ -69,6 +72,24 @@ final class MonthlyReportDataProvider
         $filter = MonthlyReportFilter::fromArray($input);
         $filter->authorize($actor);
 
+        return $this->aggregateValidated($filter);
+    }
+
+    // Read-only dashboard entry point. Never accept export-specific filters or snapshot pins.
+    public function aggregateDashboard(User $actor, array $customerIds, ?int $model, string $month): array
+    {
+        Gate::forUser($actor)->authorize(Permission::ViewDashboard->value);
+        $allowed = Customer::query()->availableForReporting()
+            ->whereIntegerInRaw('Id', $customerIds)->pluck('Id')->map(static fn ($id): int => (int) $id)->all();
+
+        return $this->aggregateValidated(MonthlyReportFilter::fromArray([
+            'customer_ids' => $allowed, 'model_ids' => $model === null ? [] : [$model],
+            'start_period' => $month, 'end_period' => $month,
+        ]));
+    }
+
+    private function aggregateValidated(MonthlyReportFilter $filter): array
+    {
         [$firstDate, $lastDate] = $this->snapshotDateBounds($filter->values);
         $firstMonth = (int) str_replace('-', '', $filter->values['start_period']);
         $lastMonth = (int) str_replace('-', '', $filter->values['end_period']);
@@ -186,28 +207,29 @@ final class MonthlyReportDataProvider
                 $this->dateString($row->EtdPort),
             );
             $detailIndex = count($details);
+            // Packed, positional contract; indexes must match MonthlyExcelReportGenerator.
             $details[] = [
-                $customerId, 
-                $this->sharedDetailString($row->CustomerName, $detailStrings),
-                $modelId, 
-                $this->sharedDetailString($row->CarModelName, $detailStrings), 
-                $versionId, 
-                $this->sharedDetailString($snapshots[$snapshotKey]['snapshot_date'], $detailStrings), 
-                $year,
-                $month, 
-                $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek, 
-                $this->sharedDetailString($productNo, $detailStrings),
-                $this->sharedDetailString($row->Family, $detailStrings),
-                $cvStatus === 'STRICT' ? (int) $row->CvId : null, 
-                $this->sharedDetailString($cvStatus === 'STRICT' ? $row->CvCode : null, $detailStrings), 
-                $cvStatus, 
-                $this->sharedDetailString($this->dateString($row->SrIssueDate), $detailStrings), 
-                $this->sharedDetailString($this->dateString($row->EtdPort), $detailStrings), 
-                $row->OriginalQty === null ? null : (string) $row->OriginalQty, 
-                $row->OriginalCum === null ? null : (string) $row->OriginalCum, 
-                null,
-                'NO_COMPARATOR', 
-                $this->sharedDetailString($row->SourceCarName, $detailStrings),
+                $customerId, // 0: customer_id
+                $this->sharedDetailString($row->CustomerName, $detailStrings), // 1: customer_name
+                $modelId, // 2: model_type_id
+                $this->sharedDetailString($row->CarModelName, $detailStrings), // 3: model_type
+                $versionId, // 4: snapshot_version_id
+                $this->sharedDetailString($snapshots[$snapshotKey]['snapshot_date'], $detailStrings), // 5: snapshot_date
+                $year, // 6: year
+                $month, // 7: month
+                $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek, // 8: week
+                $this->sharedDetailString($productNo, $detailStrings), // 9: product_no
+                $this->sharedDetailString($row->Family, $detailStrings), // 10: family
+                $cvStatus === 'STRICT' ? (int) $row->CvId : null, // 11: cv_id
+                $this->sharedDetailString($cvStatus === 'STRICT' ? $row->CvCode : null, $detailStrings), // 12: cv
+                $cvStatus, // 13: cv_status
+                $this->sharedDetailString($this->dateString($row->SrIssueDate), $detailStrings), // 14: sr_issue_date
+                $this->sharedDetailString($this->dateString($row->EtdPort), $detailStrings), // 15: etd
+                $row->OriginalQty === null ? null : (string) $row->OriginalQty, // 16: qty
+                $row->OriginalCum === null ? null : (string) $row->OriginalCum, // 17: cum
+                null, // 18: variance_qty
+                'NO_COMPARATOR', // 19: comparison_status
+                $this->sharedDetailString($row->SourceCarName, $detailStrings), // 20: source_car_name
             ];
 
             $productGroup = &$products[$snapshotKey][$monthKey][$productKey];
@@ -262,6 +284,7 @@ final class MonthlyReportDataProvider
         $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
         $periodComparisonStatuses = $this->detailStatusCounts($details);
+        // Aggregation-only structures need not survive into workbook generation.
         unset($snapshotMonths, $products, $detailIndexes, $detailStrings);
         gc_collect_cycles();
         gc_mem_caches();

@@ -47,9 +47,9 @@
                 <div class="kpi-label">{{ $label }}</div>
                 <div class="kpi-value" id="{{ $id }}">—</div>
                 @if ($id === 'kpiTotalProducts')
-                    <small class="kpi-context">Produk per customer dan model</small>
+                    <small class="kpi-context" id="dashboardProductContext">Snapshot minggu terakhir</small>
                 @elseif ($id === 'kpiTotalOrderQty')
-                    <small class="kpi-context">Seluruh periode pada snapshot</small>
+                    <small class="kpi-context" id="dashboardQtyContext">Total Qty snapshot minggu terakhir</small>
                 @else
                     <small class="kpi-context">Order yang dapat dibandingkan</small>
                 @endif
@@ -58,35 +58,33 @@
     </section>
 
     <section class="dashboard-chart-grid" aria-label="Analisis order">
-        <article class="card dashboard-chart-card chart-full-width">
-            <header class="dashboard-chart-header dashboard-trend-header">
-                <div>
-                    <h2>Order Trend</h2>
-                    <span class="dashboard-chart-tag">Per SR Issue Date · order sebanding</span>
-                    <div id="dashboardComparisonSources" class="dashboard-comparison-sources" hidden></div>
-                </div>
-                <div class="dashboard-chart-legend" aria-label="Legenda grafik">
-                    <span><i class="legend-dot legend-previous"></i>Previous Order</span>
-                    <span><i class="legend-dot legend-current"></i>Current Order</span>
-                </div>
+        <article class="card dashboard-chart-card">
+            <header class="dashboard-chart-header">
+                <h2>Order Trend</h2>
+                <span class="dashboard-chart-tag" id="trendContext">Total Qty per snapshot mingguan</span>
             </header>
-            <div class="dashboard-chart-body" id="orderVarianceTrendChart">Memuat data...</div>
+            <div class="dashboard-chart-body" id="orderTrendChart">Memuat data...</div>
         </article>
-
+        <article class="card dashboard-chart-card">
+            <header class="dashboard-chart-header">
+                <h2>Actual vs Forecast</h2>
+                <span class="dashboard-chart-tag">Qty sebanding per SR Issue Date · forecast sebelum aktual</span>
+            </header>
+            <div class="dashboard-chart-body" id="actualForecastChart">Memuat data...</div>
+        </article>
+        <article class="card dashboard-chart-card">
+            <header class="dashboard-chart-header">
+                <h2>Order Variance</h2>
+                <span class="dashboard-chart-tag" id="varianceContext">Perubahan terhadap snapshot sebelumnya</span>
+            </header>
+            <div class="dashboard-chart-body" id="orderVarianceChart">Memuat data...</div>
+        </article>
         <article class="card dashboard-chart-card">
             <header class="dashboard-chart-header">
                 <h2>Variance Distribution</h2>
-                <span class="dashboard-chart-tag">Jumlah produk dianalisis</span>
+                <span class="dashboard-chart-tag" id="distributionContext">Klasifikasi snapshot minggu terakhir</span>
             </header>
             <div class="dashboard-chart-body" id="varianceDistributionChart">Memuat data...</div>
-        </article>
-
-        <article class="card dashboard-chart-card">
-            <header class="dashboard-chart-header">
-                <h2>Order by Model Type</h2>
-                <span class="dashboard-chart-tag">Kontribusi terhadap total Qty</span>
-            </header>
-            <div class="dashboard-chart-body" id="orderByModelChart">Memuat data...</div>
         </article>
     </section>
 
@@ -137,13 +135,32 @@
                     </small>
                 </div>
 
-                <div class="field">
-                    <label for="dashboardPeriod">Periode Mingguan</label>
-                    <select class="form-control" id="dashboardPeriod" aria-describedby="dashboardPeriodStatus" disabled>
-                        <option value="">Memuat periode...</option>
-                    </select>
-                    <small class="dashboard-field-status" id="dashboardPeriodStatus" role="status"></small>
+                <fieldset class="dashboard-period-mode">
+                    <legend>Jenis Periode</legend>
+                    <label><input type="radio" name="dashboard_mode" value="weekly" checked> Weekly</label>
+                    <label><input type="radio" name="dashboard_mode" value="monthly"> Monthly</label>
+                </fieldset>
+                <div class="dashboard-date-grid" id="dashboardWeeklyFields">
+                    <div class="field">
+                        <label for="dashboardStartDate">Tanggal Awal</label>
+                        <input class="form-control" type="date" id="dashboardStartDate">
+                    </div>
+                    <div class="field">
+                        <label for="dashboardEndDate">Tanggal Akhir</label>
+                        <input class="form-control" type="date" id="dashboardEndDate">
+                    </div>
                 </div>
+                <div class="dashboard-date-grid" id="dashboardMonthlyFields" hidden>
+                    <div class="field">
+                        <label for="dashboardYear">Tahun</label>
+                        <select class="form-control" id="dashboardYear"></select>
+                    </div>
+                    <div class="field">
+                        <label for="dashboardMonth">Bulan</label>
+                        <select class="form-control" id="dashboardMonth"></select>
+                    </div>
+                </div>
+                <small class="dashboard-field-status" id="dashboardPeriodStatus" role="status"></small>
             </div>
 
             <footer class="modal-footer">

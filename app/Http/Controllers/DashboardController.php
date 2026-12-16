@@ -24,6 +24,10 @@ class DashboardController extends Controller
                 'customer_id' => ['nullable', 'integer', 'min:1'],
                 'model_id' => ['nullable', 'integer', 'min:1'],
                 'week' => ['nullable', 'date_format:Y-m-d'],
+                'mode' => ['nullable', 'in:weekly,monthly'],
+                'start' => ['nullable', 'date_format:Y-m-d', 'required_with:end'],
+                'end' => ['nullable', 'date_format:Y-m-d', 'required_with:start', 'after_or_equal:start'],
+                'month' => ['nullable', 'date_format:Y-m'],
             ]);
 
             $customer = isset($input['customer_id']) ? (int) $input['customer_id'] : null;
@@ -34,9 +38,30 @@ class DashboardController extends Controller
                 throw ValidationException::withMessages(['week' => 'Periode harus dimulai pada hari Senin.']);
             }
 
-            $data = $input['dashboard_data'] === 'periods'
-                ? ['periods' => $reader->periods($customer, $model)]
-                : $reader->summary($customer, $model, $week);
+            $mode = $input['mode'] ?? null;
+            if ($input['dashboard_data'] === 'periods') {
+                $data = ['periods' => $reader->periods($customer, $model),
+                    'months' => $reader->months($customer, $model)];
+            } elseif ($mode === 'monthly') {
+                if (empty($input['month'])) {
+                    throw ValidationException::withMessages(['month' => 'Pilih bulan laporan.']);
+                }
+                $data = $reader->monthly($request->user(), $customer, $model, $input['month']);
+            } elseif ($mode === 'weekly') {
+                $start = $input['start'] ?? null;
+                $end = $input['end'] ?? null;
+                if ($start !== null) {
+                    $start = CarbonImmutable::parse($start)->startOfWeek(CarbonImmutable::MONDAY)->toDateString();
+                    $end = CarbonImmutable::parse($end)->startOfWeek(CarbonImmutable::MONDAY)->addDays(6)->toDateString();
+                    if (CarbonImmutable::parse($start)->addWeeks(12)->toDateString() <= $end) {
+                        throw ValidationException::withMessages(['end' => 'Maksimal 12 minggu dalam satu tampilan.']);
+                    }
+                }
+                $data = $reader->weekly($customer, $model, $start, $end);
+            } else {
+                // Existing read-only audit contract.
+                $data = $reader->summary($customer, $model, $week);
+            }
 
             return response()->json($data)->header('Cache-Control', 'no-store');
         }
