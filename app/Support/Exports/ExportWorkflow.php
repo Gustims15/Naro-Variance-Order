@@ -127,7 +127,6 @@ final class ExportWorkflow
         return $requests;
     }
 
-    /** Check pinned runs together; waiting must never create another variance job. */
     public function varianceReady(Collection $requests): bool
     {
         $snapshots = $requests->flatMap(fn ($request) => $request->SourceReferences['Snapshots'] ?? []);

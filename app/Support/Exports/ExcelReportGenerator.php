@@ -366,7 +366,6 @@ final class ExcelReportGenerator
         }
         unset($model);
 
-        // Reserve every original title so a generated suffix cannot rename a unique sheet.
         foreach ($models as &$model) {
             $base = $title = $model['title'];
             $key = mb_strtolower($base);
@@ -459,7 +458,6 @@ final class ExcelReportGenerator
     private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null): void
     {
         if ($type === self::ORDER_VARIANCE) {
-            // Identify comparison-only products on their variance block, never as an order pair.
             if ($identity !== null) {
                 foreach (['A' => 'SourceCarName', 'B' => 'ProductNo', 'C' => 'CvCode', 'D' => 'Family'] as $column => $field) {
                     $this->text($sheet, $column.$row, $identity[$field]);
@@ -575,7 +573,7 @@ final class ExcelReportGenerator
     }
 
     private function memoryGuard(): void
-    {
+{
         if ($this->availableMemory() < 16 * 1024 * 1024) {
             throw new ExportRejected('Workbook memory reserve exhausted; narrow the export filters.');
         }

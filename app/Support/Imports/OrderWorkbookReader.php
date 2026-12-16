@@ -163,7 +163,6 @@ final class OrderWorkbookReader
         $last = Coordinate::columnIndexFromString(
             $sheet->getHighestDataColumn()
         );
-        // Cari batas akhir periode berdasarkan header Route No.
         for ($column = $start + 1; $column <= $last; $column++) {
             $header = $this->value(
                 $sheet,
@@ -389,7 +388,6 @@ final class OrderWorkbookReader
 
     private function assertEmptyUndatedColumn(Worksheet $sheet, array $layout, int $column, int $dateRow): void
     {
-        // Identity/Item columns may sit to the right of the SR ISSUE DATE label.
         foreach (['product', 'car', 'family', 'jig', 'line', 'item', 'opening'] as $key) {
             if (isset($layout[$key]) && $layout[$key][1] === $column) {
                 return;
@@ -420,8 +418,6 @@ final class OrderWorkbookReader
                     $metadata[$key] = isset($layout[$key]) ? $this->text($sheet, $layout[$key][1], $row, $limit, true) : null;
                 }
                 $raw = $this->text($sheet, $productColumn, $row, 100, productNo: true);
-                // Abaikan pasangan baris ringkasan SR dan persentase.
-                // Contoh ISUZU: 11/2SR diikuti baris 100%, 101%, dst.
                 if (
                     $raw !== null
                     && preg_match('/^\d{1,2}\/\d{1,2}\s*SR$/i', trim($raw)) === 1

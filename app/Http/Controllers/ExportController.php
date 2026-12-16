@@ -91,7 +91,6 @@ final class ExportController extends Controller
         return $download->response($request->user(), $batch);
     }
 
-    /** Small cursor pages; options follow pinned-CV semantics and include previous-only RETAIN products. */
     public function options(Request $request)
     {
         $input = $request->validate([

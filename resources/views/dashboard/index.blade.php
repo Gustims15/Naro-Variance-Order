@@ -29,69 +29,71 @@
 @php
     $kpis = [
         'kpiTotalProducts' => 'Total Produk',
-        'kpiTotalOrderQty' => 'Total Order QTY',
-        'kpiVarianceIncrease' => 'Order Meningkat',
-        'kpiVarianceDecrease' => 'Order Menurun',
+        'kpiTotalOrderQty' => 'Total Order Qty',
         'kpiNetVariance' => 'Selisih Order',
-        'kpiVarianceRate' => 'Persentase Perubahan',
-    ];
-
-    $charts = [
-        [
-            'orderComparisonChart',
-            'Order Comparison',
-            ['Previous Order' => 'gray', 'Current Order' => 'blue']
-        ],
-        [
-            'varianceDistributionChart',
-            'Variance Distribution',
-            ['Increase' => 'green', 'Decrease' => 'red', 'Unchanged' => 'gray']
-        ],
-        [
-            'orderVarianceTrendChart',
-            'Order Variance Trend',
-            ['Variance Increase' => 'green', 'Variance Decrease' => 'red', 'Net Variance' => 'blue']
-        ],
+        'kpiVarianceRate' => 'Perubahan Order',
     ];
 @endphp
 
-<div class="dashboard-page" id="dashboardPage">
-    <div class="dashboard-monitoring" id="dashboardMonitoring" role="status">
-        Monitoring:
-        <strong id="dashboardScope">
-            Semua Customer · Semua Car Model · —
-        </strong>
+<div class="dashboard-page" id="dashboardPage" data-dashboard-url="{{ route('dashboard') }}">
+    <div class="dashboard-monitoring" id="dashboardMonitoring">
+        <strong id="dashboardScope">Semua Customer · Semua Model Type</strong>
+        <span id="dashboardStatus" role="status" aria-live="polite">Memuat data...</span>
     </div>
 
     <section class="dashboard-kpi-grid" aria-label="Ringkasan order" aria-describedby="dashboardMonitoring">
         @foreach ($kpis as $id => $label)
             <article class="card dashboard-kpi-card">
                 <div class="kpi-label">{{ $label }}</div>
-                <div class="kpi-value" id="{{ $id }}">-</div>
+                <div class="kpi-value" id="{{ $id }}">—</div>
+                @if ($id === 'kpiTotalProducts')
+                    <small class="kpi-context">Produk per customer dan model</small>
+                @elseif ($id === 'kpiTotalOrderQty')
+                    <small class="kpi-context">Seluruh periode pada snapshot</small>
+                @else
+                    <small class="kpi-context">Order yang dapat dibandingkan</small>
+                @endif
             </article>
         @endforeach
     </section>
 
-    <section class="dashboard-chart-grid">
-        @foreach ($charts as [$id, $title, $legends])
-            <article class="card {{ $loop->last ? 'chart-full-width' : '' }}">
-                <h2 class="card-heading dashboard-chart-header">
-                    {{ $title }}
-                    <span class="dashboard-chart-tag" data-chart-scope>
-                        Semua Customer · Car Model 
-                    </span>
-                </h2>
-                <div class="dashboard-chart-body" id="{{ $id }}">
-                    Belum ada data
+    <section class="dashboard-chart-grid" aria-label="Analisis order">
+        <article class="card dashboard-chart-card chart-full-width">
+            <header class="dashboard-chart-header dashboard-trend-header">
+                <div>
+                    <h2>Order Trend</h2>
+                    <span class="dashboard-chart-tag">Per SR Issue Date · order sebanding</span>
+                    <div id="dashboardComparisonSources" class="dashboard-comparison-sources" hidden></div>
                 </div>
-            </article>
-        @endforeach
+                <div class="dashboard-chart-legend" aria-label="Legenda grafik">
+                    <span><i class="legend-dot legend-previous"></i>Previous Order</span>
+                    <span><i class="legend-dot legend-current"></i>Current Order</span>
+                </div>
+            </header>
+            <div class="dashboard-chart-body" id="orderVarianceTrendChart">Memuat data...</div>
+        </article>
+
+        <article class="card dashboard-chart-card">
+            <header class="dashboard-chart-header">
+                <h2>Variance Distribution</h2>
+                <span class="dashboard-chart-tag">Jumlah produk dianalisis</span>
+            </header>
+            <div class="dashboard-chart-body" id="varianceDistributionChart">Memuat data...</div>
+        </article>
+
+        <article class="card dashboard-chart-card">
+            <header class="dashboard-chart-header">
+                <h2>Order by Model Type</h2>
+                <span class="dashboard-chart-tag">Kontribusi terhadap total Qty</span>
+            </header>
+            <div class="dashboard-chart-body" id="orderByModelChart">Memuat data...</div>
+        </article>
     </section>
 
     <dialog class="modal" id="filterModal"
             aria-labelledby="filterModalTitle">
         <header class="modal-header">
-            <h2 id="filterModalTitle">Dashboard Filter Grafik</h2>
+            <h2 id="filterModalTitle">Filter Dashboard</h2>
             <button type="button"
                     class="modal-close"
                     data-close-modal
@@ -137,9 +139,10 @@
 
                 <div class="field">
                     <label for="dashboardPeriod">Periode Mingguan</label>
-                    <select class="form-control" id="dashboardPeriod" disabled>
-                        <option value="">Belum ada periode</option>
+                    <select class="form-control" id="dashboardPeriod" aria-describedby="dashboardPeriodStatus" disabled>
+                        <option value="">Memuat periode...</option>
                     </select>
+                    <small class="dashboard-field-status" id="dashboardPeriodStatus" role="status"></small>
                 </div>
             </div>
 
@@ -152,7 +155,7 @@
                 <button type="submit"
                         class="btn btn-primary"
                         id="applyDashboardFilter">
-                    Cari
+                    Terapkan
                 </button>
             </footer>
         </form>

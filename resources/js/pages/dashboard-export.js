@@ -276,7 +276,7 @@ export function initDashboardExport(page, getExportContext) {
         get('monthlyPeriodFilters').disabled = weekly;
 
         get('exportCvTitle').textContent = isMonthly()
-            ? 'CV (opsional)'
+            ? 'CV'
             : 'Berdasarkan CV';
 
         get('exportCvEmpty').textContent =

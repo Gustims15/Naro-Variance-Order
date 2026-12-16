@@ -200,9 +200,6 @@ final class ExportDataProvider
                     AND (@mode <> 'cv' OR EXISTS (SELECT 1 FROM #ExportCvs selectedCv WHERE selectedCv.Id = cv.CvId));
             CREATE CLUSTERED INDEX IX_ExportSelected ON #ExportSelected(ProductId, ResultId);
 
-            -- Rank only product identities, before expanding their order/variance details.
-            -- Use the actual source snapshot: a removed product belongs to its history,
-            -- not to the newer comparison snapshot that reports its removal.
             ;WITH sources AS (
                 SELECT DISTINCT s.CarModelId, s.ProductNo, s.ProductId, s.SourceRowNumber,
                     snapshot.SnapshotDate AS SourceSnapshotDate, worksheet.SnapshotVersionId AS SourceVersionId,
@@ -289,8 +286,6 @@ final class ExportDataProvider
                 AND EXISTS (SELECT 1 FROM #ExportActual actual WHERE actual.VarianceRunId = result.VarianceRunId);
             CREATE CLUSTERED INDEX IX_ExportEventResults ON #ExportEventResults(VarianceRunId, CarModelId, ProductNo);
 
-            -- Resolve each required ACTUAL detail once, before it is reused across output snapshots.
-            -- EXISTS limits work without multiplying or collapsing details sharing an SR issue date.
             SELECT detail.Id, detail.VarianceResultId, detail.SrIssueDate, detail.ComparisonStatus,
                 detail.PreviousOrderDetailId, detail.LatestOrderDetailId, detail.VarianceQty, detail.VarianceCum,
                 previous.OriginalQty AS ForecastQty, latest.OriginalQty AS ActualQty,
@@ -390,13 +385,8 @@ final class ExportDataProvider
         return $this->optimizeReportSql($sql);
     }
 
-    /**
-     * Optimize the report-only projection without changing the general export query.
-     */
     private function optimizeReportSql(string $sql): string
     {
-        // Report-only query: preserve the original projection, correlation keys,
-        // row multiplicity, and final sort order.
         $start=strpos($sql,'SELECT s.*, productKey.ProductSortOrder, COALESCE(e.EntryKind, 0) EntryKind, COALESCE(e.EntryId, 0) EntryId,');
         $end=strpos($sql,'CREATE NONCLUSTERED INDEX IX_ExportRows_Dates ON #ExportRows(SnapshotDate, SrIssueDate);');
         if ($start===false || $end===false || $start>=$end || substr_count($sql,'?')!==7) {
@@ -407,9 +397,7 @@ final class ExportDataProvider
             || !str_contains($oldGroup,'e.PreviousQty,') || !str_contains($oldGroup,'e.OrderDetailId')) {
             throw new LogicException('Unexpected Order/Variance projection.');
         }
-        // Deduplicate only the four correlation keys, NOT the report rows.
-        // Materialize the three event branches in set-based joins, then LEFT JOIN
-        // back to every original selected row (preserving OUTER APPLY empty cases).
+
         $newGroup=<<<'SQL'
         SELECT DISTINCT ProductId, ResultId, LatestProductId, PreviousProductId
         INTO #ExportEntryKeys
@@ -469,7 +457,6 @@ final class ExportDataProvider
             throw new LogicException('Candidate changed the parameter count.');
         }
 
-        // Stream the final ordered projection without a second temp-table materialization.
         $start=strpos($candidate,'SELECT r.CarModelId, r.CarModelName, r.ProductNo, r.SnapshotVersionId, r.ProductId,');
         $into=strpos($candidate,'INTO #ExportResult');
         $option=strpos($candidate,'OPTION (MAXDOP 1);',$into===false?0:$into);

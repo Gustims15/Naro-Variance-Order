@@ -113,8 +113,6 @@ final class MonthlyDecimal
             $units = ltrim($units, '0') ?: '0';
         }
 
-        // Canonicalize zero after scaling, including 0, -0, .000 and 0E+3.
-        // Division must never receive a non-canonical zero denominator.
         $units = ltrim($units, '0') ?: '0';
 
         return $matches[1] === '-' && $units !== '0' ? '-'.$units : $units;

@@ -58,7 +58,6 @@ final class CvXlsxReader extends Xlsx
                 if ($message !== null) {
                     $this->identifierErrors[$column.$number] = $message;
                     if ($type === DataType::TYPE_ISO_DATE) {
-                        // PhpSpreadsheet otherwise converts ISO dates to serial numbers.
                         $attributes['t'] = DataType::TYPE_ERROR;
                         $cell->v = '#VALUE!';
                     }
@@ -94,7 +93,6 @@ final class CvXlsxReader extends Xlsx
         if ($error !== null) {
             $this->identifierErrors[$address] = $error;
             if ($type === DataType::TYPE_STRING && $value === null) {
-                // Avoid looking up a missing shared string in the parent reader.
                 self::getAttributes($cell)['t'] = DataType::TYPE_ERROR;
                 $cell->v = '#VALUE!';
             }
@@ -115,7 +113,6 @@ final class CvXlsxReader extends Xlsx
             return false;
         }
 
-        // A decimal can round to a whole number (or underflow to zero) before PhpSpreadsheet exposes it.
         preg_match('/\A[+-]?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?\z/', trim($raw), $parts);
         $fraction = $parts[2] ?? '';
         $digits = ltrim($parts[1].$fraction, '0');

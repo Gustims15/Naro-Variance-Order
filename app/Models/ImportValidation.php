@@ -28,7 +28,6 @@ class ImportValidation extends Model
     /** @param Builder<self> $query */
     public function scopeOrderData(Builder $query): Builder
     {
-        // Exclude CV-only warnings persisted by earlier releases without rewriting their history.
         return $query->where(fn (Builder $issue): Builder => $issue
             ->where('Severity', '<>', 'WARNING')
             ->orWhereNotIn('ValidationCode', ['CV_NOT_FOUND', 'HISTORICAL_BINDING']));

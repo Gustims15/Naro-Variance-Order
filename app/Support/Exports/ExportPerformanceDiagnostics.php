@@ -4,7 +4,6 @@ namespace App\Support\Exports;
 
 use Throwable;
 
-/** Constant-size snapshots at phase boundaries; no cell scans or external processes. */
 final class ExportPerformanceDiagnostics
 {
     private static int $workbookSequence = 0;
@@ -52,7 +51,6 @@ final class ExportPerformanceDiagnostics
             'gc_enabled' => gc_enabled(),
             'cpu_source' => $now['cpu'] === null ? null : 'getrusage',
             'total' => $this->delta($this->initial, $now),
-            // Do not reset PHP's global peak: a persistent worker may have handled earlier jobs.
             'worker_peak_memory_bytes' => memory_get_peak_usage(false),
             'worker_peak_allocated_bytes' => memory_get_peak_usage(true),
             'phases' => $this->phases,
@@ -65,9 +63,7 @@ final class ExportPerformanceDiagnostics
         if (function_exists('getrusage')) {
             try {
                 $usage = @getrusage();
-            } catch (Throwable) {
-                // Unsupported runtime counters must not interrupt the export.
-            }
+            } catch (Throwable) {}
         }
         $cpu = null;
         if (is_array($usage) && isset($usage['ru_utime.tv_sec'], $usage['ru_utime.tv_usec'],

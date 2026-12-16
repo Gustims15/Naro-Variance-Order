@@ -65,7 +65,6 @@ final class OrderImport
                 [$snapshot, $active] = $this->snapshotState($customerId, $date);
                 $preview = $data;
                 $preview['expectedVersion'] = $active?->Id;
-                // Retain the internal draft binding field for rollback to the previous release.
                 $preview['cvId'] = $this->cvBindingId($active);
                 $preview['hash'] = $this->normalizedHash($data['sheets']);
                 $preview['counts'] = $this->counts($data);
@@ -507,7 +506,6 @@ final class OrderImport
 
     private function maxInsertRows(int $businessColumns): int
     {
-        // Leave headroom below SQL Server's 2100 limit for driver execution parameters.
         return intdiv(AuditService::MAX_BINDINGS - count(AuditService::COLUMNS), $businessColumns);
     }
 
