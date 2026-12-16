@@ -32,3 +32,12 @@ Thumbs.db
 # Queue worker runtime files
 /storage/framework/export-worker.lock
 /storage/framework/foundation-worker.lock
+
+# Local backups
+*.bak
+
+# Temporary audit scripts
+/audit-import.php
+/audit-weekly.php
+/audit-weekly-variance.php
+/audit-monthly.php

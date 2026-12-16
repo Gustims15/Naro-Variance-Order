@@ -77,6 +77,7 @@ final class MonthlyReportDataProvider
 
         $snapshots = $snapshotMonths = $products = $details = $detailIndexes = [];
         $unassignedDetails = $unassignedPeriods = $cvValidation = [];
+        $detailStrings = [];
 
         foreach ($this->sourceRows($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate)->cursor() as $row) {
             $customerId = (int) $row->CustomerId;
@@ -185,28 +186,29 @@ final class MonthlyReportDataProvider
                 $this->dateString($row->EtdPort),
             );
             $detailIndex = count($details);
+            // Packed, positional contract; indexes must match MonthlyExcelReportGenerator.
             $details[] = [
-                'customer_id' => $customerId,
-                'customer_name' => $row->CustomerName,
-                'model_type_id' => $modelId,
-                'model_type' => $row->CarModelName,
-                'snapshot_version_id' => $versionId,
-                'snapshot_date' => $snapshots[$snapshotKey]['snapshot_date'],
-                'year' => $year,
-                'month' => $month,
-                'week' => $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek,
-                'product_no' => $productNo,
-                'family' => $row->Family,
-                'cv_id' => $cvStatus === 'STRICT' ? (int) $row->CvId : null,
-                'cv' => $cvStatus === 'STRICT' ? $row->CvCode : null,
-                'cv_status' => $cvStatus,
-                'sr_issue_date' => $this->dateString($row->SrIssueDate),
-                'etd' => $this->dateString($row->EtdPort),
-                'qty' => $row->OriginalQty === null ? null : (string) $row->OriginalQty,
-                'cum' => $row->OriginalCum === null ? null : (string) $row->OriginalCum,
-                'variance_qty' => null,
-                'comparison_status' => 'NO_COMPARATOR',
-                'source_car_name' => $row->SourceCarName,
+                $customerId, // 0: customer_id
+                $this->sharedDetailString($row->CustomerName, $detailStrings), // 1: customer_name
+                $modelId, // 2: model_type_id
+                $this->sharedDetailString($row->CarModelName, $detailStrings), // 3: model_type
+                $versionId, // 4: snapshot_version_id
+                $this->sharedDetailString($snapshots[$snapshotKey]['snapshot_date'], $detailStrings), // 5: snapshot_date
+                $year, // 6: year
+                $month, // 7: month
+                $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek, // 8: week
+                $this->sharedDetailString($productNo, $detailStrings), // 9: product_no
+                $this->sharedDetailString($row->Family, $detailStrings), // 10: family
+                $cvStatus === 'STRICT' ? (int) $row->CvId : null, // 11: cv_id
+                $this->sharedDetailString($cvStatus === 'STRICT' ? $row->CvCode : null, $detailStrings), // 12: cv
+                $cvStatus, // 13: cv_status
+                $this->sharedDetailString($this->dateString($row->SrIssueDate), $detailStrings), // 14: sr_issue_date
+                $this->sharedDetailString($this->dateString($row->EtdPort), $detailStrings), // 15: etd
+                $row->OriginalQty === null ? null : (string) $row->OriginalQty, // 16: qty
+                $row->OriginalCum === null ? null : (string) $row->OriginalCum, // 17: cum
+                null, // 18: variance_qty
+                'NO_COMPARATOR', // 19: comparison_status
+                $this->sharedDetailString($row->SourceCarName, $detailStrings), // 20: source_car_name
             ];
 
             $productGroup = &$products[$snapshotKey][$monthKey][$productKey];
@@ -261,10 +263,10 @@ final class MonthlyReportDataProvider
         $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
         $periodComparisonStatuses = $this->detailStatusCounts($details);
-        foreach ($details as &$detail) {
-            $detail = array_values($detail);
-        }
-        unset($detail);
+        // Aggregation-only structures need not survive into workbook generation.
+        unset($snapshotMonths, $products, $detailIndexes, $detailStrings);
+        gc_collect_cycles();
+        gc_mem_caches();
 
         return [
             'filters' => $filter->values,
@@ -667,20 +669,20 @@ final class MonthlyReportDataProvider
                     count($latestIndexes) > 1 || count($baselineIndexes) > 1 => 'AMBIGUOUS_MATCH',
                     $baselineIndexes === [] => 'PERIOD_MISSING_IN_BASELINE',
                     $latestIndexes === [] => 'PERIOD_MISSING_IN_LATEST',
-                    $details[$latestIndexes[0]]['qty'] === null || $details[$baselineIndexes[0]]['qty'] === null => 'QTY_MISSING',
+                    $details[$latestIndexes[0]][16] === null || $details[$baselineIndexes[0]][16] === null => 'QTY_MISSING',
                     default => 'COMPARABLE',
                 };
                 foreach ($latestIndexes as $detailIndex) {
-                    $details[$detailIndex]['comparison_status'] = $status;
+                    $details[$detailIndex][19] = $status;
                     if ($status === 'COMPARABLE') {
-                        $details[$detailIndex]['variance_qty'] = MonthlyDecimal::subtract(
-                            $details[$detailIndex]['qty'],
-                            $details[$baselineIndexes[0]]['qty'],
+                        $details[$detailIndex][18] = MonthlyDecimal::subtract(
+                            $details[$detailIndex][16],
+                            $details[$baselineIndexes[0]][16],
                         );
                     }
                 }
                 foreach ($baselineIndexes as $detailIndex) {
-                    $details[$detailIndex]['comparison_status'] = $status === 'COMPARABLE' ? 'BASELINE' : $status;
+                    $details[$detailIndex][19] = $status === 'COMPARABLE' ? 'BASELINE' : $status;
                 }
             }
         }
@@ -717,7 +719,7 @@ final class MonthlyReportDataProvider
 
                     break;
                 }
-                if ($details[$before[0]]['qty'] === null || $details[$after[0]]['qty'] === null) {
+                if ($details[$before[0]][16] === null || $details[$after[0]][16] === null) {
                     $status = 'QTY_MISSING';
 
                     break;
@@ -922,11 +924,20 @@ final class MonthlyReportDataProvider
         return json_encode([$srIssueDate, $etd], JSON_THROW_ON_ERROR);
     }
 
+    private function sharedDetailString(?string $value, array &$pool): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return $pool[$value] ??= $value;
+    }
+
     private function detailStatusCounts(array $details): array
     {
         $counts = [];
         foreach ($details as $detail) {
-            $status = $detail['comparison_status'];
+            $status = $detail[19];
             $counts[$status] = ($counts[$status] ?? 0) + 1;
         }
 

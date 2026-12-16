@@ -7,6 +7,7 @@ use App\Support\Exports\ExcelReportNumbers;
 use App\Support\Exports\ExportRejected;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Settings;
@@ -42,10 +43,22 @@ final class MonthlyExcelReportGenerator
      */
     public function generate(User $actor, array $filters): array
     {
-        $data = $this->provider->aggregate($actor, $filters);
         $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
         $this->styleIndexes = $this->excelDates = [];
         $this->writtenRows = 0;
+
+        $data = $this->provider->aggregate($actor, $filters);
+        $detailCount = count($data['monthly_order_details']);
+        $unknownCount = count($data['data_validation']['unassigned_order_details'] ?? []);
+        // These aggregate outputs remain available to other provider consumers,
+        // but this renderer already uses monthly_summary and monthly_variance_analysis.
+        unset($data['top_order_changes'], $data['monthly_breakdown']);
+        $data['data_validation'] = [
+            'unassigned_order_details' => $data['data_validation']['unassigned_order_details'] ?? [],
+        ];
+        gc_collect_cycles();
+        gc_mem_caches();
+        $this->logMemory('aggregate', $detailCount, $unknownCount);
         $this->memoryGuard();
 
         $directory = storage_path('app/private/exports');
@@ -74,16 +87,21 @@ final class MonthlyExcelReportGenerator
             $book->getProperties()->setCreator('NORA-PPC')->setTitle('Monthly Report');
 
             $this->writeMonthlyWorkbook($book, $data);
+            if ($data['monthly_order_details'] !== []) {
+                throw new RuntimeException('Monthly Report contains unconsumed order details.');
+            }
             unset($data);
             gc_collect_cycles();
             gc_mem_caches();
             $book->setActiveSheetIndex(0);
+            $this->logMemory('cells_written', $detailCount, $unknownCount);
             $this->memoryGuard();
 
             $writer = new Xlsx($book);
             $writer->setPreCalculateFormulas(false);
             $writer->setUseDiskCaching(true, $cellCacheDirectory);
             $writer->save($temporary);
+            $this->logMemory('xlsx_saved', $detailCount, $unknownCount);
 
             $size = filesize($temporary);
             if ($size === false || $size < 1) {
@@ -239,7 +257,7 @@ final class MonthlyExcelReportGenerator
         return $title;
     }
 
-    private function writeMonth(Worksheet $sheet, int &$row, string $month, array $section, array $snapshots, array $details, ?string &$freeze): void
+    private function writeMonth(Worksheet $sheet, int &$row, string $month, array $section, array $snapshots, array &$details, ?string &$freeze): void
     {
         $summary = $section['summary'] ?? [];
         $periods = $section['columns'] ?? [];
@@ -292,7 +310,7 @@ final class MonthlyExcelReportGenerator
         $row += 2;
     }
 
-    private function writeProduct(Worksheet $sheet, int &$row, string $productNo, array $product, array $columns, string $totalColumn, array $snapshots, array $details, ?int $baseline, ?int $latest): void
+    private function writeProduct(Worksheet $sheet, int &$row, string $productNo, array $product, array $columns, string $totalColumn, array $snapshots, array &$details, ?int $baseline, ?int $latest): void
     {
         $versions = $product['rows'] ?? [];
         uksort($versions, static fn ($a,$b): int => [$snapshots[$a]['snapshot_date'] ?? '', (int)$a] <=> [$snapshots[$b]['snapshot_date'] ?? '', (int)$b]);
@@ -414,9 +432,17 @@ final class MonthlyExcelReportGenerator
         $sheet->getStyle('A'.($row+1).':'.$totalColumn.($row+1))->getBorders()->getBottom()->setBorderStyle(Border::BORDER_THIN)->getColor()->setRGB('A6B6C5');
         $sheet->getRowDimension($row+2)->setRowHeight(9);
         $row += 3;
+
+        // All lanes, totals, metadata and endpoint comparisons are complete.
+        // Each detail index belongs to exactly one customer/model/month/product.
+        foreach ($versions as $indexes) {
+            foreach ($indexes as $i) {
+                unset($details[$i]);
+            }
+        }
     }
 
-    private function writeUnknown(Worksheet $sheet, int &$row, array $indexes, array $details): void
+    private function writeUnknown(Worksheet $sheet, int &$row, array $indexes, array &$details): void
     {
         $this->assertRow($row+1);
         $this->writeText($sheet,'A'.$row++,'TIME CHART BELUM TERIDENTIFIKASI — tidak termasuk total bulanan');
@@ -434,6 +460,7 @@ final class MonthlyExcelReportGenerator
             foreach (['D'=>'snapshot_date','G'=>'sr_issue_date','H'=>'etd'] as $col=>$field) if ($d[$field] !== null) $this->writeDate($sheet,$col.$row,$d[$field]);
             foreach (['I'=>'qty','J'=>'cum'] as $col=>$field) if ($d[$field] !== null) $this->writeNumber($sheet,$col.$row,$d[$field]);
             $row++;
+            unset($details[$i], $d);
             if (++$this->writtenRows % 500 === 0) $this->memoryGuard();
         }
     }
@@ -598,6 +625,13 @@ final class MonthlyExcelReportGenerator
     private function memoryGuard(): void
     {
         $usage = memory_get_usage(true);
+        if ($this->memoryLimit >= 0 && $this->memoryLimit - $usage < 64 * 1024 * 1024) {
+            // Reclaim allocator pages released by completed products before rejecting;
+            // this does not increase the PHP memory limit or bypass the guard.
+            gc_collect_cycles();
+            gc_mem_caches();
+            $usage = memory_get_usage(true);
+        }
         if ($this->memoryLimit >= 0 && $this->memoryLimit - $usage < 16 * 1024 * 1024) {
             throw new ExportRejected(sprintf(
                 'Monthly Report memory reserve exhausted after %d rows (%d of %d bytes used).',
@@ -606,6 +640,20 @@ final class MonthlyExcelReportGenerator
                 $this->memoryLimit,
             ));
         }
+    }
+
+    private function logMemory(string $stage, int $detailCount, int $unknownCount): void
+    {
+        Log::info('Monthly Report memory.', [
+            'stage' => $stage,
+            'detail_count' => $detailCount,
+            'unassigned_detail_count' => $unknownCount,
+            'written_rows' => $this->writtenRows,
+            'usage_bytes' => memory_get_usage(),
+            'allocated_bytes' => memory_get_usage(true),
+            'peak_allocated_bytes' => memory_get_peak_usage(true),
+            'memory_limit_bytes' => $this->memoryLimit,
+        ]);
     }
 
     private function temporaryPath(string $directory): string
