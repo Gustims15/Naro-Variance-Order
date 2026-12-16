@@ -116,7 +116,7 @@ final class ExportDataProvider
                 $statement?->closeCursor();
             } finally {
                 try {
-                    $pdo->exec('DROP TABLE IF EXISTS #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
+                    $pdo->exec('DROP TABLE IF EXISTS #ExportEntries, #ExportEntryKeys, #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
                     #ExportSelected, #ExportIdentities, #ExportFamilies, #ExportCvs, #ExportProducts, #ExportModels, #ExportManifest');
                 } finally {
                     $this->queryNanoseconds += hrtime(true) - $cleanupStarted;
@@ -380,11 +380,119 @@ final class ExportDataProvider
 
             SQL, $start, $end - $start);
 
-        return str_replace('SELECT * FROM #ExportResult',
+        $sql = str_replace('SELECT * FROM #ExportResult',
             'SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,
                 SourceCarName, CvCode, Family, SnapshotDate, Classification, ReviewReason,
                 SrNumber, EtdPort, OriginalQty, OriginalCum, SrIssueDate, ActualUntilDate,
                 ActualSnapshotVersionId, ActualVarianceDetailId, ActualEtdPort, ActualClassification,
                 VarianceQty, ActualForecastQty, ActualQty, PreviousQty FROM #ExportResult', $sql);
+
+        return $this->optimizeReportSql($sql);
+    }
+
+    /**
+     * Optimize the report-only projection without changing the general export query.
+     */
+    private function optimizeReportSql(string $sql): string
+    {
+        // Report-only query: preserve the original projection, correlation keys,
+        // row multiplicity, and final sort order.
+        $start=strpos($sql,'SELECT s.*, productKey.ProductSortOrder, COALESCE(e.EntryKind, 0) EntryKind, COALESCE(e.EntryId, 0) EntryId,');
+        $end=strpos($sql,'CREATE NONCLUSTERED INDEX IX_ExportRows_Dates ON #ExportRows(SnapshotDate, SrIssueDate);');
+        if ($start===false || $end===false || $start>=$end || substr_count($sql,'?')!==7) {
+            throw new LogicException('Unexpected report SQL shape.');
+        }
+        $oldGroup=substr($sql,$start,$end-$start);
+        if (!str_contains($oldGroup,'OUTER APPLY (') || substr_count($oldGroup,'UNION ALL')!==2
+            || !str_contains($oldGroup,'e.PreviousQty,') || !str_contains($oldGroup,'e.OrderDetailId')) {
+            throw new LogicException('Unexpected Order/Variance projection.');
+        }
+        // Deduplicate only the four correlation keys, NOT the report rows.
+        // Materialize the three event branches in set-based joins, then LEFT JOIN
+        // back to every original selected row (preserving OUTER APPLY empty cases).
+        $newGroup=<<<'SQL'
+        SELECT DISTINCT ProductId, ResultId, LatestProductId, PreviousProductId
+        INTO #ExportEntryKeys
+        FROM #ExportSelected;
+        CREATE UNIQUE CLUSTERED INDEX IX_ExportEntryKeys ON #ExportEntryKeys(ProductId, ResultId, LatestProductId, PreviousProductId);
+
+        SELECT entries.* INTO #ExportEntries FROM (
+            SELECT k.ProductId, k.ResultId, k.LatestProductId, k.PreviousProductId,
+                0 AS EntryKind, d.Id AS EntryId, period.SrIssueDate, period.SrNumber, period.EtdPort,
+                d.OriginalQty, d.OriginalCum, old.OriginalQty AS PreviousQty,
+                d.Id AS OrderDetailId
+            FROM #ExportEntryKeys k
+            JOIN dbo.SnapshotOrderDetails d ON d.SnapshotProductId=k.ProductId
+            JOIN dbo.SnapshotPeriods period ON period.Id=d.SnapshotPeriodId
+            LEFT JOIN dbo.VarianceDetails vd ON vd.VarianceResultId=k.ResultId AND vd.LatestOrderDetailId=d.Id
+            LEFT JOIN dbo.SnapshotOrderDetails old ON old.Id=vd.PreviousOrderDetailId
+            WHERE k.LatestProductId IS NOT NULL
+
+            UNION ALL
+
+            SELECT k.ProductId,k.ResultId,k.LatestProductId,k.PreviousProductId,
+                1,vd.Id,vd.SrIssueDate,period.SrNumber,period.EtdPort,
+                NULL,NULL,old.OriginalQty,NULL
+            FROM #ExportEntryKeys k
+            JOIN dbo.VarianceDetails vd ON vd.VarianceResultId=k.ResultId AND vd.LatestOrderDetailId IS NULL
+            LEFT JOIN dbo.SnapshotOrderDetails old ON old.Id=vd.PreviousOrderDetailId
+            LEFT JOIN dbo.SnapshotPeriods period ON period.Id=old.SnapshotPeriodId
+            WHERE k.ProductId=COALESCE(k.LatestProductId,k.PreviousProductId)
+
+            UNION ALL
+
+            SELECT k.ProductId,k.ResultId,k.LatestProductId,k.PreviousProductId,
+                2,old.Id,period.SrIssueDate,period.SrNumber,period.EtdPort,
+                NULL,NULL,old.OriginalQty,NULL
+            FROM #ExportEntryKeys k
+            JOIN dbo.SnapshotOrderDetails old ON old.SnapshotProductId=k.ProductId
+            JOIN dbo.SnapshotPeriods period ON period.Id=old.SnapshotPeriodId
+            WHERE k.LatestProductId IS NULL
+                AND NOT EXISTS (SELECT 1 FROM dbo.VarianceDetails vd WHERE vd.VarianceResultId=k.ResultId)
+        ) entries;
+        CREATE CLUSTERED INDEX IX_ExportEntries ON #ExportEntries(ProductId, ResultId, LatestProductId, PreviousProductId);
+
+        SELECT s.*, productKey.ProductSortOrder, COALESCE(e.EntryKind, 0) EntryKind, COALESCE(e.EntryId, 0) EntryId,
+            e.SrIssueDate,e.SrNumber,e.EtdPort,e.OriginalQty,e.OriginalCum,e.PreviousQty,e.OrderDetailId
+        INTO #ExportRows
+        FROM #ExportSelected s
+        JOIN #ExportProductKeys productKey ON productKey.CarModelId=s.CarModelId AND productKey.ProductNo=s.ProductNo
+        LEFT JOIN #ExportEntries e ON e.ProductId=s.ProductId
+            AND e.ResultId IS NOT DISTINCT FROM s.ResultId
+            AND e.LatestProductId IS NOT DISTINCT FROM s.LatestProductId
+            AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId;
+        DROP TABLE #ExportEntries, #ExportEntryKeys;
+
+        SQL;
+        $candidate=substr_replace($sql,$newGroup,$start,$end-$start);
+        if (substr_count($candidate,'?')!==7) {
+            throw new LogicException('Candidate changed the parameter count.');
+        }
+
+        // Stream the final ordered projection without a second temp-table materialization.
+        $start=strpos($candidate,'SELECT r.CarModelId, r.CarModelName, r.ProductNo, r.SnapshotVersionId, r.ProductId,');
+        $into=strpos($candidate,'INTO #ExportResult');
+        $option=strpos($candidate,'OPTION (MAXDOP 1);',$into===false?0:$into);
+        $final=strpos($candidate,'SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,');
+        if ($start===false||$into===false||$option===false||$final===false
+            || !($start<$into&&$into<$option&&$option<$final)
+            || !str_contains(substr($candidate,$option,$final-$option),'CREATE CLUSTERED INDEX IX_ExportResult')) {
+            throw new LogicException('Unexpected final materialization SQL shape.');
+        }
+        $tail=trim(substr($candidate,$final));
+        if (substr_count($tail,'FROM #ExportResult')!==1||!str_ends_with($tail,';')) {
+            throw new LogicException('Unexpected final projection.');
+        }
+        $tail=str_replace('FROM #ExportResult','FROM ExportResultRows',$tail);
+        $candidate=substr($candidate,0,$start)
+            .";WITH ExportResultRows AS (\n"
+            .substr($candidate,$start,$into-$start)
+            .substr($candidate,$into+strlen('INTO #ExportResult'),$option-($into+strlen('INTO #ExportResult')))
+            ."\n)\n".substr($tail,0,-1)." OPTION (MAXDOP 1);";
+        if(substr_count($candidate,'?')!==7||str_contains($candidate,'INTO #ExportResult')) {
+            throw new LogicException('Combined SQL validation failed.');
+        }
+
+        return $candidate;
     }
 }
