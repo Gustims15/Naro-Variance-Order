@@ -38,7 +38,7 @@ final class ExcelReportGenerator
     public function __construct(private readonly ExportDataProvider $provider) {}
 
     /** @return array{FilePath: string, FileName: string, FileSize: int, ReportType: string} */
-    public function generate(User $actor, int $requestId, string $type = self::ORDER): array
+    public function generate(User $actor, int $requestId, string $type = self::ORDER, ?callable $progress = null): array
     {
         if (! in_array($type, [self::ORDER, self::ORDER_VARIANCE], true) || self::$building) {
             throw new LogicException('Select one supported report and generate one customer workbook at a time.');
@@ -70,6 +70,9 @@ final class ExcelReportGenerator
             [$models, $customer] = $this->spool($actor, $requestId, $type, $spool);
             $durations['query_ms'] = $this->provider->queryNanoseconds() / 1_000_000;
             $durations['mapping_spool_ms'] = (hrtime(true) - $phaseStarted - $this->provider->queryNanoseconds()) / 1_000_000;
+            if ($progress !== null) {
+                $progress(1);
+            }
             $phase = 'workbook_setup';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
@@ -88,6 +91,9 @@ final class ExcelReportGenerator
             $this->write($book, $spool, $models, $type);
             $durations['cell_writing_ms'] = (hrtime(true) - $phaseStarted - $this->stylingNanoseconds) / 1_000_000;
             $durations['styling_merge_ms'] = $this->stylingNanoseconds / 1_000_000;
+            if ($progress !== null) {
+                $progress(2);
+            }
             $diagnostics->phase('writer_setup');
             $book->setActiveSheetIndex(0);
             $this->memoryGuard();
@@ -99,6 +105,9 @@ final class ExcelReportGenerator
             $phaseStarted = hrtime(true);
             $writer->save($temporary);
             $durations['save_xlsx_ms'] = (hrtime(true) - $phaseStarted) / 1_000_000;
+            if ($progress !== null) {
+                $progress(3);
+            }
             $phase = 'file_publication';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
@@ -366,6 +375,7 @@ final class ExcelReportGenerator
         }
         unset($model);
 
+        // Reserve every original title so a generated suffix cannot rename a unique sheet.
         foreach ($models as &$model) {
             $base = $title = $model['title'];
             $key = mb_strtolower($base);
@@ -458,6 +468,7 @@ final class ExcelReportGenerator
     private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null): void
     {
         if ($type === self::ORDER_VARIANCE) {
+            // Identify comparison-only products on their variance block, never as an order pair.
             if ($identity !== null) {
                 foreach (['A' => 'SourceCarName', 'B' => 'ProductNo', 'C' => 'CvCode', 'D' => 'Family'] as $column => $field) {
                     $this->text($sheet, $column.$row, $identity[$field]);
@@ -573,7 +584,7 @@ final class ExcelReportGenerator
     }
 
     private function memoryGuard(): void
-{
+    {
         if ($this->availableMemory() < 16 * 1024 * 1024) {
             throw new ExportRejected('Workbook memory reserve exhausted; narrow the export filters.');
         }

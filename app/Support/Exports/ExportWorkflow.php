@@ -127,6 +127,7 @@ final class ExportWorkflow
         return $requests;
     }
 
+    /** Check pinned runs together; waiting must never create another variance job. */
     public function varianceReady(Collection $requests): bool
     {
         $snapshots = $requests->flatMap(fn ($request) => $request->SourceReferences['Snapshots'] ?? []);
@@ -158,7 +159,8 @@ final class ExportWorkflow
         Gate::forUser($actor)->authorize(Permission::SelectExportFilters->value);
         $requests = self::batchQuery($batch, (int) $actor->Id)
             ->select(['Id', 'Status', 'ExpiredAt'])
-            ->selectRaw("JSON_VALUE(SourceReferences, '$.BatchArtifact.FilePath') AS ArtifactPath")->get();
+            ->selectRaw("JSON_VALUE(SourceReferences, '$.BatchArtifact.FilePath') AS ArtifactPath")
+            ->selectRaw("JSON_VALUE(SourceReferences, '$.WorkbookProgressStage') AS ProgressStage")->get();
         abort_if($requests->isEmpty(), 404);
         $first = $requests->first();
         $expired = $requests->contains(fn ($r) => $r->Status === 'EXPIRED' || $r->ExpiredAt?->isPast());
@@ -167,8 +169,29 @@ final class ExportWorkflow
             && $first->ArtifactPath !== null;
         $working = $requests->contains(fn ($r) => in_array($r->Status, ['PROCESSING', 'COMPLETED'], true));
 
+        $completed = $requests->where('Status', 'COMPLETED')->count();
+        $total = $requests->count();
+        $active = $requests->first(fn ($r) => $r->Status === 'PROCESSING');
+        $stage = $active === null ? 0 : max(0, min(3, (int) $active->ProgressStage));
+        // Four milestones per customer plus one batch publication milestone.
+        $progress = $ready ? 100 : intdiv(100 * ($completed * 4 + $stage), $total * 4 + 1);
+        $phase = match (true) {
+            $expired => 'expired',
+            $failed => 'failed',
+            $ready => 'ready',
+            $completed === $total => 'finalizing',
+            $active !== null => match ($stage) {
+                1 => 'writing',
+                2 => 'saving',
+                3 => 'publishing',
+                default => 'preparing',
+            },
+            default => 'queued',
+        };
+
         return ['batch_id' => $batch, 'status' => $expired ? 'EXPIRED' : ($failed ? 'FAILED' : ($ready ? 'COMPLETED' : ($working ? 'PROCESSING' : 'QUEUED'))),
-            'completed' => $requests->where('Status', 'COMPLETED')->count(), 'total' => $requests->count(),
+            'completed' => $completed, 'total' => $total,
+            'progress_percent' => $progress, 'progress_phase' => $phase,
             'download_url' => $ready ? route('exports.download', ['batch' => $batch]) : null,
             'message' => $failed ? 'Export gagal. Periksa filter atau kapasitas laporan, lalu buat permintaan baru.' : null];
     }

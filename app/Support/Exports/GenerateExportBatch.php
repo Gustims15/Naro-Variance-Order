@@ -102,7 +102,7 @@ final class GenerateExportBatch implements ShouldQueue
                     $first = ExportWorkflow::batchQuery($this->batchId, $this->actorId)->lockForUpdate()->firstOrFail();
                     $first->forceFill(['SourceReferences' => [...$first->SourceReferences, 'ActiveAttempt' => $this->attempts()]])->saveOrFail();
                     $row = ExportRequest::query()->lockForUpdate()->findOrFail($id);
-                    $row->forceFill(['SourceReferences' => [...$row->SourceReferences, 'WorkToken' => $token],
+                    $row->forceFill(['SourceReferences' => [...$row->SourceReferences, 'WorkToken' => $token, 'WorkbookProgressStage' => 0],
                         'Status' => $target === null ? 'COMPLETED' : 'PROCESSING',
                         'StartedAt' => $row->StartedAt ?? now('UTC'), 'ErrorMessage' => null])->saveOrFail();
                 });
@@ -111,6 +111,9 @@ final class GenerateExportBatch implements ShouldQueue
             if ($target !== null) {
                 $timing['request_id'] = $target->Id;
                 $timing['stage'] = 'workbook';
+                $progress = function (int $stage) use ($audit, $actor, $id, $token): void {
+                    $this->publishProgress($audit, $actor, (int) $id, $token, $stage);
+                };
                 if (($target->FilterParameters['report_period'] ?? 'weekly') === 'monthly') {
                     $monthlyFilters = $target->FilterParameters;
                     $snapshotVersionIds = array_column(
@@ -121,9 +124,9 @@ final class GenerateExportBatch implements ShouldQueue
                         throw new ExportRejected('Monthly export has no pinned snapshot versions.');
                     }
                     $monthlyFilters['snapshot_version_ids'] = $snapshotVersionIds;
-                    $artifact = $monthlyGenerator->generate($actor, $monthlyFilters);
+                    $artifact = $monthlyGenerator->generate($actor, $monthlyFilters, $progress);
                 } else {
-                    $artifact = $generator->generate($actor, $target->Id, $target->FilterParameters['ReportType']);
+                    $artifact = $generator->generate($actor, $target->Id, $target->FilterParameters['ReportType'], $progress);
                 }
                 $unpublished = $artifact['FilePath'];
             } else {
@@ -204,6 +207,39 @@ final class GenerateExportBatch implements ShouldQueue
                         'total_ms' => round((hrtime(true) - $started) / 1_000_000, 3)]);
                 }
             }
+        }
+    }
+
+    /**
+     * Record only completed milestones, never per cell or per row.
+     * Progress is informational; publication and existing retry rules stay authoritative.
+     */
+    private function publishProgress(AuditService $audit, User $actor, int $id, string $token, int $stage): void
+    {
+        if ($stage < 1 || $stage > 3) {
+            return;
+        }
+
+        try {
+            $audit->runWithContext(new AuditContext($actor->User), function () use ($id, $token, $stage): void {
+                DB::transaction(function () use ($id, $token, $stage): void {
+                    $row = ExportRequest::query()->lockForUpdate()->find($id);
+                    if ($row === null || $row->Status !== 'PROCESSING' || $row->ExpiredAt?->isPast()
+                        || ($row->SourceReferences['WorkToken'] ?? null) !== $token
+                        || (int) ($row->SourceReferences['WorkbookProgressStage'] ?? 0) >= $stage) {
+                        return;
+                    }
+
+                    $row->forceFill(['SourceReferences' => [...$row->SourceReferences,
+                        'WorkbookProgressStage' => $stage]])->saveOrFail();
+                });
+            });
+        } catch (Throwable $exception) {
+            // A transient progress write must not fail an otherwise valid report.
+            Log::warning('Export progress update failed.', [
+                'batch_id' => $this->batchId, 'request_id' => $id, 'stage' => $stage,
+                'type' => $exception::class,
+            ]);
         }
     }
 

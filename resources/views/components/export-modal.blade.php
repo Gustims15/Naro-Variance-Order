@@ -201,6 +201,21 @@
         </div>
 
         <footer class="modal-footer">
+            <div class="export-progress" id="exportProgress" hidden>
+                <div class="export-progress-header">
+                    <span class="export-progress-indicator" aria-hidden="true"></span>
+                    <strong id="exportProgressTitle" role="status" aria-live="polite">Memproses laporan...</strong>
+                    <span id="exportProgressPercent" class="export-progress-percent" aria-hidden="true">0%</span>
+                </div>
+                <div class="export-progress-track" id="exportProgressTrack" role="progressbar"
+                     aria-label="Tahapan export selesai" aria-valuemin="0" aria-valuemax="100">
+                    <span class="export-progress-fill" id="exportProgressFill"></span>
+                </div>
+                <div class="export-progress-detail">
+                    <span id="exportProgressCustomers"></span>
+                    <span id="exportProgressCaption">Tahapan selesai</span>
+                </div>
+            </div>
             <p class="form-note" id="exportUnavailable" role="status" aria-live="polite" hidden></p>
             <button type="button" class="btn btn-secondary" data-close-modal>Batal</button>
             <button type="submit" class="btn btn-primary" aria-describedby="exportUnavailable">Export Excel</button>

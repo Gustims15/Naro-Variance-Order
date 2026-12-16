@@ -243,6 +243,107 @@
     border-top: 1px solid var(--export-line);
     background: #fff;
 }
+/* Export progress is limited to the modal footer. */
+.export-modal .export-progress {
+    flex: 1 0 100%;
+    box-sizing: border-box;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid #c7d7ef;
+    border-radius: 8px;
+    background: #f3f7ff;
+    color: var(--export-accent);
+}
+.export-modal .export-progress-header,
+.export-modal .export-progress-detail {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.export-modal .export-progress-header strong {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+.export-modal .export-progress-percent {
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.export-modal .export-progress-indicator {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border: 2px solid #b9cbed;
+    border-top-color: var(--export-accent);
+    border-radius: 50%;
+    box-sizing: border-box;
+    animation: export-progress-spin .9s linear infinite;
+}
+.export-modal .export-progress-track {
+    position: relative;
+    height: 8px;
+    border-radius: 100px;
+    overflow: hidden;
+    background: #dce6f5;
+}
+.export-modal .export-progress-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: var(--export-accent);
+    transition: width .35s ease;
+}
+.export-modal .export-progress[data-state="working"] .export-progress-track::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 24%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, #ffffffa6, transparent);
+    animation: export-progress-sweep 1.6s ease-in-out infinite;
+}
+.export-modal .export-progress-detail {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: #51647e;
+}
+.export-modal .export-progress[data-state="ready"] {
+    border-color: #b8dfc9;
+    background: #f0faf4;
+    color: #187544;
+}
+.export-modal .export-progress[data-state="ready"] .export-progress-fill { background: #268c53; }
+.export-modal .export-progress[data-state="ready"] .export-progress-indicator {
+    animation: none;
+    border: 0;
+    width: 8px;
+    height: 13px;
+    border-right: 2px solid #187544;
+    border-bottom: 2px solid #187544;
+    border-radius: 0;
+    transform: rotate(45deg);
+    margin: 0 4px;
+}
+.export-modal .export-progress[data-state="failed"] {
+    border-color: #efc7c7;
+    background: #fff5f5;
+    color: #ab3030;
+}
+.export-modal .export-progress[data-state="failed"] .export-progress-indicator { display: none; }
+.export-modal .export-progress[data-state="failed"] .export-progress-fill { background: #c94a4a; }
+
+@keyframes export-progress-spin { to { transform: rotate(360deg); } }
+@keyframes export-progress-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(420%); }
+}
+
 .export-modal #exportUnavailable {
     flex: 1 0 100%;
     box-sizing: border-box;
@@ -285,5 +386,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .export-modal *, .export-modal *::before { transition: none; }
+    .export-modal *, .export-modal *::before, .export-modal *::after { transition: none; animation: none; }
 }

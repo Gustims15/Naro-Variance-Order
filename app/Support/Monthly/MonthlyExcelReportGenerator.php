@@ -41,7 +41,7 @@ final class MonthlyExcelReportGenerator
     /**
      * @return array{FilePath: string, FileName: string, FileSize: int, ReportType: string}
      */
-    public function generate(User $actor, array $filters): array
+    public function generate(User $actor, array $filters, ?callable $progress = null): array
     {
         $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
         $this->styleIndexes = $this->excelDates = [];
@@ -50,6 +50,8 @@ final class MonthlyExcelReportGenerator
         $data = $this->provider->aggregate($actor, $filters);
         $detailCount = count($data['monthly_order_details']);
         $unknownCount = count($data['data_validation']['unassigned_order_details'] ?? []);
+        // These aggregate outputs remain available to other provider consumers,
+        // but this renderer already uses monthly_summary and monthly_variance_analysis.
         unset($data['top_order_changes'], $data['monthly_breakdown']);
         $data['data_validation'] = [
             'unassigned_order_details' => $data['data_validation']['unassigned_order_details'] ?? [],
@@ -57,6 +59,9 @@ final class MonthlyExcelReportGenerator
         gc_collect_cycles();
         gc_mem_caches();
         $this->logMemory('aggregate', $detailCount, $unknownCount);
+        if ($progress !== null) {
+            $progress(1);
+        }
         $this->memoryGuard();
 
         $directory = storage_path('app/private/exports');
@@ -93,6 +98,9 @@ final class MonthlyExcelReportGenerator
             gc_mem_caches();
             $book->setActiveSheetIndex(0);
             $this->logMemory('cells_written', $detailCount, $unknownCount);
+            if ($progress !== null) {
+                $progress(2);
+            }
             $this->memoryGuard();
 
             $writer = new Xlsx($book);
@@ -100,6 +108,9 @@ final class MonthlyExcelReportGenerator
             $writer->setUseDiskCaching(true, $cellCacheDirectory);
             $writer->save($temporary);
             $this->logMemory('xlsx_saved', $detailCount, $unknownCount);
+            if ($progress !== null) {
+                $progress(3);
+            }
 
             $size = filesize($temporary);
             if ($size === false || $size < 1) {
@@ -184,6 +195,7 @@ final class MonthlyExcelReportGenerator
             $sheet->setShowGridlines(false);
             $sheet->getDefaultRowDimension()->setRowHeight(19);
             $sheet->getColumnDimension('F')->setVisible(false);
+            // Keep former note content in a hidden audit column, outside every month table.
             $lastDataColumn = 15;
             foreach ($model['months'] as $section) {
                 $lastDataColumn = max($lastDataColumn, 8 + count($section['columns'] ?? []));
@@ -398,7 +410,7 @@ final class MonthlyExcelReportGenerator
         if ($versions === []) $this->writeText($sheet,'B'.$row,$productNo);
         $this->writeText($sheet,'G'.$row,'Jumlah Selisih');
         $this->writeText($sheet,'G'.($row+1),'Persentase Selisih');
-       
+        // Use the existing provider's period delta and status, not a new matching algorithm.
         foreach ($latestValues as $key=>$after) {
             $before = $baselineValues[$key] ?? [];
             if (count($before) !== 1 || count($after) !== 1) continue;
@@ -430,6 +442,8 @@ final class MonthlyExcelReportGenerator
         $sheet->getRowDimension($row+2)->setRowHeight(9);
         $row += 3;
 
+        // All lanes, totals, metadata and endpoint comparisons are complete.
+        // Each detail index belongs to exactly one customer/model/month/product.
         foreach ($versions as $indexes) {
             foreach ($indexes as $i) {
                 unset($details[$i]);
@@ -621,6 +635,8 @@ final class MonthlyExcelReportGenerator
     {
         $usage = memory_get_usage(true);
         if ($this->memoryLimit >= 0 && $this->memoryLimit - $usage < 64 * 1024 * 1024) {
+            // Reclaim allocator pages released by completed products before rejecting;
+            // this does not increase the PHP memory limit or bypass the guard.
             gc_collect_cycles();
             gc_mem_caches();
             $usage = memory_get_usage(true);
