@@ -6,11 +6,17 @@ async function loadModalContent(modal, url) {
     content.textContent = 'Memuat detail…';
 
     try {
-        const response = await fetch(url, { signal: request.signal, redirect: 'error' });
+        const response = await fetch(url, {
+            signal: request.signal,
+            redirect: 'error'
+        });
+
         if (!response.ok) {
             throw new Error('Detail unavailable');
         }
+
         const html = await response.text();
+
         if (!request.signal.aborted) {
             content.innerHTML = html;
         }
@@ -34,11 +40,19 @@ export function initModals() {
             if (modal && !modal.open) {
                 const popover = button.closest('.action-popover:popover-open');
                 const trigger = popover?.previousElementSibling;
+
                 if (popover) {
                     popover.hidePopover();
-                    modal.addEventListener('close', () => trigger?.focus(), { once: true });
+
+                    modal.addEventListener(
+                        'close',
+                        () => trigger?.focus(),
+                        { once: true }
+                    );
                 }
+
                 modal.showModal();
+
                 if (button.dataset.modalUrl) {
                     await loadModalContent(modal, button.dataset.modalUrl);
                 }
@@ -49,11 +63,26 @@ export function initModals() {
     document.querySelectorAll('dialog.modal').forEach(modal => {
 
         modal.querySelectorAll('[data-close-modal]').forEach(button => {
-            button.addEventListener('click', () => modal.close());
+            button.addEventListener('click', () => {
+                if (!modal.hasAttribute('data-modal-locked')) {
+                    modal.close();
+                }
+            });
+        });
+
+        modal.addEventListener('cancel', event => {
+            if (modal.hasAttribute('data-modal-locked')) {
+                event.preventDefault();
+            }
         });
 
         modal.addEventListener('click', event => {
-            if (event.target !== modal) return;
+            if (
+                modal.hasAttribute('data-modal-locked') ||
+                event.target !== modal
+            ) {
+                return;
+            }
 
             const rect = modal.getBoundingClientRect();
 
