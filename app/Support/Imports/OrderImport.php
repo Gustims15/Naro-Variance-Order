@@ -12,6 +12,8 @@ use App\Models\SnapshotVersion;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
+use App\Support\CarModels\CarLaneIdentity;
+use App\Support\CarModels\CarModelName;
 use App\Support\CarModels\CarModelRegistration;
 use App\Support\Queue\OperationConflict;
 use App\Support\Variance\VarianceLock;
@@ -319,6 +321,7 @@ final class OrderImport
                 'Integritas data staging tidak valid. Silakan lakukan preview import ulang.'
             );
         }
+        CarLaneIdentity::validateStagedSheets($data['sheets']);
         $carmaker = CarMaker::query()->lockForUpdate()->findOrFail($batch->CarMakerId);
         if (! $carmaker->IsActive) {
             throw OperationConflict::carmakerInactive();
@@ -520,7 +523,11 @@ final class OrderImport
             }
             $firstSheet = false;
 
-            hash_update($hash, '['.json_encode($sheet['model'], JSON_THROW_ON_ERROR).',[');
+            // Keep the historical content-fingerprint format: before CarLane, model
+            // was the normalized worksheet title. Product metadata already includes
+            // CARNAME. A renamed sheet is still a source revision, not a new CarLane.
+            $sourceName = CarModelName::normalize($sheet['name']);
+            hash_update($hash, '['.json_encode($sourceName, JSON_THROW_ON_ERROR).',[');
             $firstPeriod = true;
             foreach ($sheet['periods'] as $period) {
                 if (! $firstPeriod) {

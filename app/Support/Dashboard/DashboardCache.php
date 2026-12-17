@@ -17,7 +17,7 @@ use Throwable;
  */
 final class DashboardCache
 {
-    private const string FORMAT = 'dashboard-summary-v3-carmaker';
+    private const string FORMAT = 'dashboard-summary-v4-carlane';
 
     private const int TTL = 86400;
 

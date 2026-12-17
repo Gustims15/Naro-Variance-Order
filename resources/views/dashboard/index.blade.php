@@ -37,7 +37,7 @@
 
 <div class="dashboard-page" id="dashboardPage" data-dashboard-url="{{ route('dashboard') }}">
     <div class="dashboard-monitoring" id="dashboardMonitoring">
-        <strong id="dashboardScope">Semua CarMaker · Semua Model Type</strong>
+        <strong id="dashboardScope">Semua CarMaker · Semua CarLane</strong>
         <span id="dashboardStatus" role="status" aria-live="polite">Memuat data...</span>
     </div>
 
@@ -117,21 +117,21 @@
                 </div>
 
                 <div class="field">
-                    <label for="dashboardModelType">Model Type</label>
+                    <label for="dashboardModelType">CarLane</label>
                     <select class="form-control"
                             id="dashboardModelType"
                             name="car_model_id"
                             data-source-url="{{ route('car-models.index') }}"
                             aria-describedby="dashboardModelTypeStatus"
                             disabled>
-                        <option value="all">Semua Model Type</option>
+                        <option value="all">Semua CarLane</option>
                     </select>
 
                     <small id="dashboardModelTypeStatus"
                         class="dashboard-field-status"
                         role="status"
                         aria-live="polite">
-                        Belum ada Model Type yang tersedia.
+                        Belum ada CarLane yang tersedia.
                     </small>
                 </div>
 

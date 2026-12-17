@@ -561,7 +561,7 @@ export function initDashboardPage() {
         return dateString(date);
     };
     const sunday = value => dateString(new Date(parseDate(monday(value)).getTime() + 6 * 86400000));
-    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: ['Semua CarMaker', 'Semua Model Type']};
+    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: ['Semua CarMaker', 'Semua CarLane']};
     let options = {periods: [], months: []};
     let optionRequest = null;
     let summaryRequest = null;
@@ -724,7 +724,7 @@ export function initDashboardPage() {
             }
         }
         renderDistribution(get(chartIds[3]), data.distribution || {});
-        const unit = data.mode === 'monthly' ? 'model dengan pembanding' : 'variance snapshot terakhir siap';
+        const unit = data.mode === 'monthly' ? 'CarLane dengan pembanding' : 'variance snapshot terakhir siap';
         status.textContent = data.snapshot_count ? data.ready_count + '/' + data.snapshot_count + ' ' + unit +
             (data.excluded_results ? ' · ' + data.excluded_results + (data.mode === 'weekly' ? ' produk tidak sebanding (seluruh horizon)' : ' produk tidak sebanding') : '') :
             'Tidak ada snapshot aktif completed.';

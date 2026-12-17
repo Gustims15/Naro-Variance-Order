@@ -213,7 +213,7 @@ final class MonthlyExcelReportGenerator
             $sheet->mergeCells('A1:G1');
             $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(18);
             $sheet->getRowDimension(1)->setRowHeight(32);
-            $this->writeText($sheet, 'A2', 'CarMaker: '.$model['carmaker'].' — Model: '.$model['name']);
+            $this->writeText($sheet, 'A2', 'CarMaker: '.$model['carmaker'].' — CarLane: '.$model['name']);
             $sheet->mergeCells('A2:G2');
             $sheet->mergeCells('A3:G3');
             ksort($model['months']);

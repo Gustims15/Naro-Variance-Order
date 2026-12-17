@@ -61,7 +61,7 @@ final class ExportController extends Controller
                 $query->whereIntegerInRaw('CarMakerId', $filter->values['customer_ids']);
             }
             if ($ids !== [] && $query->count() !== count($ids)) {
-                throw ValidationException::withMessages([$field => 'Pilihan carmaker/model tidak valid.']);
+                throw ValidationException::withMessages([$field => 'Pilihan CarMaker/CarLane tidak valid.']);
             }
         }
         if ($filter->values['mode'] === 'cv' && DB::table('dbo.MasterCvs')->whereIntegerInRaw('Id', $filter->values['cv_ids'])->count() !== count($filter->values['cv_ids'])) {

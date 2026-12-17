@@ -81,7 +81,7 @@ enum ActivityEvent: string
             self::OrderImportFailed => 'Impor order gagal',
             self::OrderImportCancelled => 'Batalkan impor order',
             self::OrderImportDeleted => 'Hapus data impor order',
-            self::CarModelsRegistered => 'Daftarkan model kendaraan',
+            self::CarModelsRegistered => 'Daftarkan CarLane',
             self::VarianceCalculated => 'Hitung variance snapshot',
             self::VarianceQueued => 'Jadwalkan variance snapshot',
             self::VarianceFailed => 'Perhitungan variance gagal',
@@ -129,7 +129,7 @@ enum ActivityEvent: string
             'master_cv' => 'Master CV',
             'order_import' => 'Impor Data Order',
             'operations' => 'Tindakan Pengguna',
-            'car_models' => 'Model Kendaraan',
+            'car_models' => 'CarLane',
             'variance' => 'Variance',
             'exports' => 'Export Laporan',
         ];

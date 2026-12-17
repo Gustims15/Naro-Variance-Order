@@ -46,20 +46,20 @@
                     <small id="exportCarMakerHint">Bisa pilih beberapa carmaker.</small>
                 </div>
                 <div class="field">
-                    <label for="exportModelType">Model Type</label>
+                    <label for="exportModelType">CarLane</label>
                     <select class="form-control"
                             id="exportModelType"
                             name="car_model_id"
                             aria-describedby="exportModelTypeStatus"
                             disabled>
-                        <option value="all">Semua Model Type</option>
+                        <option value="all">Semua CarLane</option>
                     </select>
 
                     <small id="exportModelTypeStatus"
                         class="dashboard-field-status"
                         role="status"
                         aria-live="polite">
-                        Belum ada Model Type yang tersedia.
+                        Belum ada CarLane yang tersedia.
                     </small>
                 </div>
                 <fieldset class="export-period-row" id="weeklyPeriodFilters">
@@ -110,7 +110,7 @@
                             <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
                         </div>
                     </div>
-                    <p class="form-note" id="exportFamilyEmpty">Mengikuti carmaker, model, dan periode.</p>
+                    <p class="form-note" id="exportFamilyEmpty">Mengikuti CarMaker, CarLane, dan periode.</p>
                 </div>
                 <fieldset class="field" id="weeklyReportType">
                     <label for="exportReportType" id="exportReportTypeTitle">Tipe Laporan</label>

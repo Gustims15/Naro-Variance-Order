@@ -370,10 +370,10 @@ export function initDashboardExport(page, getExportContext) {
                     const modelData = await json(url('models'), { signal: controller.signal });
                     if (controller !== scopeController) return;
                     const preferredModel = model.value || 'all';
-                    model.replaceChildren(new Option('Semua Model Type', 'all'), ...modelData.data.map(item => new Option(item.label, item.id)));
+                    model.replaceChildren(new Option('Semua CarLane', 'all'), ...modelData.data.map(item => new Option(item.label, item.id)));
                     model.value = [...model.options].some(option => option.value === preferredModel) ? preferredModel : 'all';
                     model.disabled = false;
-                    get('exportModelTypeStatus').textContent = `${modelData.data.length} model tersedia.`;
+                    get('exportModelTypeStatus').textContent = `${modelData.data.length} CarLane tersedia.`;
                 }
                 const yearData = await json(url('years'), { signal: controller.signal });
                 if (controller !== scopeController) return;
@@ -391,7 +391,7 @@ export function initDashboardExport(page, getExportContext) {
                 if (error.name === 'AbortError' || controller !== scopeController) return;
                 model.value = 'all';
                 model.disabled = false;
-                get('exportModelTypeStatus').textContent = 'Semua Model Type';
+                get('exportModelTypeStatus').textContent = 'Semua CarLane';
                 year.replaceChildren(new Option('Pilih tahun', ''));
                 year.disabled = true;
                 clearMonthlyDependents();
@@ -415,9 +415,9 @@ export function initDashboardExport(page, getExportContext) {
                 get('exportModelTypeStatus').textContent = 'Memuat model...';
                 const data = await json(url('models'), { signal: controller.signal });
                 if (controller !== scopeController) return;
-                model.replaceChildren(new Option('Semua Model Type', 'all'), ...data.data.map(v => new Option(v.label, v.id)));
+                model.replaceChildren(new Option('Semua CarLane', 'all'), ...data.data.map(v => new Option(v.label, v.id)));
                 model.disabled = false;
-                get('exportModelTypeStatus').textContent = `${data.data.length} model tersedia.`;
+                get('exportModelTypeStatus').textContent = `${data.data.length} CarLane tersedia.`;
             }
             const familyData = await json(url('families'), { signal: controller.signal });
             if (controller !== scopeController) return;

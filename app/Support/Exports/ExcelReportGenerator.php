@@ -220,7 +220,7 @@ final class ExcelReportGenerator
                     $lastVersionId = $row['SnapshotVersionId'];
                     $lastProductId = $row['ProductId'];
                 }
-                $models[$model] ??= ['name' => $row['WorksheetName'] ?? $row['CarModelName'], 'columns' => [], 'rows' => 5];
+                $models[$model] ??= ['name' => $row['CarModelName'], 'columns' => [], 'rows' => 5];
                 if ($product !== $lastProduct) {
                     $models[$model]['rows'] += $type === self::ORDER_VARIANCE ? 4 : 2;
                     $lastProduct = $product;

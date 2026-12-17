@@ -14,19 +14,19 @@ final class CarModelName
     {
         if (! is_string($value)) {
             throw ValidationException::withMessages([
-                'car_model' => 'Nama Car Model harus berupa teks.',
+                'car_model' => 'Nama CarLane harus berupa teks.',
             ]);
         }
 
         if (! mb_check_encoding($value, 'UTF-8')) {
             throw ValidationException::withMessages([
-                'car_model' => 'Nama Car Model memiliki encoding yang tidak valid.',
+                'car_model' => 'Nama CarLane memiliki encoding yang tidak valid.',
             ]);
         }
 
         if (preg_match('/\p{Cc}/u', $value) !== 0) {
             throw ValidationException::withMessages([
-                'car_model' => 'Nama Car Model mengandung karakter kontrol yang tidak valid.',
+                'car_model' => 'Nama CarLane mengandung karakter kontrol yang tidak valid.',
             ]);
         }
 
@@ -38,13 +38,13 @@ final class CarModelName
 
         if ($name === null || $name === '') {
             throw ValidationException::withMessages([
-                'car_model' => 'Nama Car Model wajib diisi.',
+                'car_model' => 'Nama CarLane wajib diisi.',
             ]);
         }
 
         if (strlen($name) > self::MAX_BYTES) {
             throw ValidationException::withMessages([
-                'car_model' => 'Nama Car Model maksimal 100 byte.',
+                'car_model' => 'Nama CarLane maksimal 100 byte.',
             ]);
         }
 

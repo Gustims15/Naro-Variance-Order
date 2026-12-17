@@ -23,7 +23,7 @@ final class CarModelRegistration
     ) {}
 
     /**
-     * Resolve existing Car Models or register new Car Models
+     * Resolve existing CarLanes or register new CarLanes
      * within the selected CarMaker scope.
      *
      * @param  array<array-key, mixed>  $carModelNames
@@ -45,14 +45,14 @@ final class CarModelRegistration
 
         if ($carModelNames === []) {
             throw ValidationException::withMessages([
-                'car_model' => 'Car Model tidak ditemukan.',
+                'car_model' => 'CarLane tidak ditemukan.',
             ]);
         }
 
         $normalizedNames = [];
 
         foreach ($carModelNames as $name) {
-            $normalizedNames[] = CarModelName::normalize($name);
+            $normalizedNames[] = CarLaneIdentity::normalize($name);
         }
 
         return DB::transaction(function () use (

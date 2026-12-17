@@ -28,7 +28,7 @@ export function createCarModelLoader({
     function resetOptions() {
 
         select.replaceChildren(
-            new Option('Semua Model Type', 'all')
+            new Option('Semua CarLane', 'all')
         );
 
         select.value = 'all';
@@ -52,7 +52,7 @@ export function createCarModelLoader({
     function validateResponse(payload, carmakerId) {
 
         if (!Array.isArray(payload?.data)) {
-            throw new Error('Invalid Car Model response.');
+            throw new Error('Invalid CarLane response.');
         }
 
         const ids = new Set();
@@ -69,14 +69,14 @@ export function createCarModelLoader({
                 typeof model.customer_name !== 'string' ||
                 ids.has(model.id)
             ) {
-                throw new Error('Invalid Car Model data.');
+                throw new Error('Invalid CarLane data.');
             }
 
             if (
                 carmakerId !== 'all' &&
                 String(model.customer_id) !== carmakerId
             ) {
-                throw new Error('Car Model CarMaker mismatch.');
+                throw new Error('CarLane CarMaker mismatch.');
             }
 
             ids.add(model.id);
@@ -104,7 +104,7 @@ export function createCarModelLoader({
 
         setState(
             'loading',
-            'Memuat Model Type...'
+            'Memuat CarLane...'
         );
 
         const timeout = setTimeout(
@@ -115,7 +115,7 @@ export function createCarModelLoader({
         try {
 
             if (!sourceUrl) {
-                throw new Error('Car Model endpoint unavailable.');
+                throw new Error('CarLane endpoint unavailable.');
             }
 
             const url = new URL(
@@ -124,7 +124,7 @@ export function createCarModelLoader({
             );
 
             if (url.origin !== window.location.origin) {
-                throw new Error('Invalid Car Model endpoint.');
+                throw new Error('Invalid CarLane endpoint.');
             }
 
             if (carmakerId !== 'all') {
@@ -157,7 +157,7 @@ export function createCarModelLoader({
             }
 
             if (controller.signal.aborted) {
-                throw new Error('Car Model request timed out.');
+                throw new Error('CarLane request timed out.');
             }
 
             const models = validateResponse(
@@ -200,21 +200,21 @@ export function createCarModelLoader({
 
                 setState(
                     'warning',
-                    'Model Type sebelumnya tidak tersedia. Silakan periksa kembali pilihan.'
+                    'CarLane sebelumnya tidak tersedia. Silakan periksa kembali pilihan.'
                 );
 
             } else if (models.length === 0) {
 
                 setState(
                     'empty',
-                    'Belum ada Model Type yang tersedia.'
+                    'Belum ada CarLane yang tersedia.'
                 );
 
             } else {
 
                 setState(
                     'ready',
-                    `${models.length} Model Type tersedia.`
+                    `${models.length} CarLane tersedia.`
                 );
             }
 
@@ -231,8 +231,8 @@ export function createCarModelLoader({
             setState(
                 'error',
                 controller.signal.aborted
-                    ? 'Waktu memuat Model Type habis. Silakan coba kembali.'
-                    : 'Gagal memuat Model Type. Silakan coba kembali.'
+                    ? 'Waktu memuat CarLane habis. Silakan coba kembali.'
+                    : 'Gagal memuat CarLane. Silakan coba kembali.'
             );
 
             return false;

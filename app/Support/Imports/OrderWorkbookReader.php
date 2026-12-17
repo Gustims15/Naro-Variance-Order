@@ -2,6 +2,7 @@
 
 namespace App\Support\Imports;
 
+use App\Support\CarModels\CarLaneIdentity;
 use App\Support\CarModels\CarModelName;
 use App\Support\Cv\CvIdentifier;
 use App\Support\Cv\CvWorkbookLayout;
@@ -94,17 +95,22 @@ final class OrderWorkbookReader
 
                             continue;
                         }
-                        $model = CarModelName::normalize($name);
-                        $modelKey = mb_strtolower($model);
-                        if (isset($models[$modelKey])) {
-                            throw new RuntimeException('Model Type ganda dalam workbook.');
+                        // Validate the source title for the existing fingerprint format only.
+                        CarModelName::normalize($name);
+                        if (! isset($layout['car'])) {
+                            throw new RuntimeException('Header CARNAME atau CARMODEL wajib ada pada worksheet order.');
                         }
-                        $models[$modelKey] = true;
                         $periods = $this->periods($sheet, $layout, $snapshotDate, $issues);
                         $products = $this->products($sheet, $layout, $periods, $issues);
                         if ($products === []) {
                             throw new RuntimeException('Worksheet order tidak berisi Product No.');
                         }
+                        $model = CarLaneIdentity::fromProducts($products);
+                        $modelKey = 'lane:'.$model;
+                        if (isset($models[$modelKey])) {
+                            throw new RuntimeException('CarLane ganda dalam workbook: '.$model.'. Satu CarLane hanya boleh berada dalam satu worksheet per CarMaker.');
+                        }
+                        $models[$modelKey] = true;
                         foreach ($periods as $period) {
                             $dates[$period['date']] = true;
                         }

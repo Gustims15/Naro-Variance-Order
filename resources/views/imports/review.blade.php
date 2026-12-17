@@ -59,7 +59,7 @@
                     <dd>{{ $batch->TotalWorksheets !== null ? number_format($batch->TotalWorksheets, 0, ',', '.') : '—' }}</dd>
                 </div>
                 <div class="import-summary-item">
-                    <dt>Model Type</dt>
+                    <dt>CarLane</dt>
                     <dd>{{ $batch->TotalCarModels !== null ? number_format($batch->TotalCarModels, 0, ',', '.') : '—' }}</dd>
                 </div>
                 <div class="import-summary-item">
