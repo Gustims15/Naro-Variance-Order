@@ -2,7 +2,7 @@
 
 namespace Database\Factories;
 
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\ImportBatch;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -14,7 +14,7 @@ class ImportBatchFactory extends Factory
     public function definition(): array
     {
         return [
-            'CustomerId' => Customer::factory(),
+            'CarMakerId' => CarMaker::factory(),
             'UserId' => User::factory(),
             'StagingId' => fake()->uuid(),
             'OriginalFileName' => 'orders.xlsx',

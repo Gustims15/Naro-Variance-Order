@@ -3,7 +3,7 @@
 namespace App\Support\Monthly;
 
 use App\Enums\Permission;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Gate;
 
 final class MonthlyReportDataProvider
 {
-    public static function monthlyOrderRows(array $filters, array $customerScope = []): Builder
+    public static function monthlyOrderRows(array $filters, array $carmakerScope = []): Builder
     {
         $query = DB::table('dbo.SnapshotProducts as p')
             ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'p.SnapshotWorksheetId')
@@ -31,12 +31,12 @@ final class MonthlyReportDataProvider
             ->whereNotNull('period.TimeChartYear')
             ->whereNotNull('period.TimeChartMonth');
 
-        $customerIds = $filters['customer_ids'] ?? [];
-        if ($customerIds === []) {
-            $customerIds = $customerScope;
+        $carmakerIds = $filters['customer_ids'] ?? [];
+        if ($carmakerIds === []) {
+            $carmakerIds = $carmakerScope;
         }
-        if ($customerIds !== []) {
-            $query->whereIntegerInRaw('v.CustomerId', $customerIds);
+        if ($carmakerIds !== []) {
+            $query->whereIntegerInRaw('v.CarMakerId', $carmakerIds);
         }
 
         if (! empty($filters['model_ids'])) {
@@ -76,11 +76,11 @@ final class MonthlyReportDataProvider
     }
 
     // Read-only dashboard entry point. Never accept export-specific filters or snapshot pins.
-    public function aggregateDashboard(User $actor, array $customerIds, ?int $model, string $month): array
+    public function aggregateDashboard(User $actor, array $carmakerIds, ?int $model, string $month): array
     {
         Gate::forUser($actor)->authorize(Permission::ViewDashboard->value);
-        $allowed = Customer::query()->availableForReporting()
-            ->whereIntegerInRaw('Id', $customerIds)->pluck('Id')->map(static fn ($id): int => (int) $id)->all();
+        $allowed = CarMaker::query()->availableForReporting()
+            ->whereIntegerInRaw('Id', $carmakerIds)->pluck('Id')->map(static fn ($id): int => (int) $id)->all();
 
         return $this->aggregateValidated(MonthlyReportFilter::fromArray([
             'customer_ids' => $allowed, 'model_ids' => $model === null ? [] : [$model],
@@ -106,14 +106,14 @@ final class MonthlyReportDataProvider
         }
 
         foreach ($source->cursor() as $row) {
-            $customerId = (int) $row->CustomerId;
+            $carmakerId = (int) $row->CarMakerId;
             $modelId = (int) $row->CarModelId;
             $versionId = (int) $row->SnapshotVersionId;
-            $snapshotKey = $this->snapshotKey($customerId, $modelId, $versionId);
-            $scopeKey = $this->scopeKey($customerId, $modelId);
+            $snapshotKey = $this->snapshotKey($carmakerId, $modelId, $versionId);
+            $scopeKey = $this->scopeKey($carmakerId, $modelId);
             $snapshots[$snapshotKey] ??= [
-                'customer_id' => $customerId,
-                'customer_name' => $row->CustomerName,
+                'customer_id' => $carmakerId,
+                'customer_name' => $row->CarMakerName,
                 'model_type_id' => $modelId,
                 'model_type' => $row->CarModelName,
                 'snapshot_version_id' => $versionId,
@@ -133,7 +133,7 @@ final class MonthlyReportDataProvider
                     $unassignedPeriods[$scopeKey][$snapshotKey]['details'] = ($unassignedPeriods[$scopeKey][$snapshotKey]['details'] ?? 0) + 1;
                     $cvCount = $row->CvMappingCount === null ? 0 : (int) $row->CvMappingCount;
                     $unassignedDetails[] = [
-                        'customer_id' => $customerId,
+                        'customer_id' => $carmakerId,
                         'model_type_id' => $modelId,
                         'snapshot_version_id' => $versionId,
                         'snapshot_date' => $snapshots[$snapshotKey]['snapshot_date'],
@@ -157,7 +157,7 @@ final class MonthlyReportDataProvider
                 continue;
             }
 
-            $monthKey = $this->monthKey($customerId, $modelId, $year, $month);
+            $monthKey = $this->monthKey($carmakerId, $modelId, $year, $month);
             $snapshotMonths[$monthKey][$snapshotKey] ??= [
                 'periods' => [],
                 'period_ids' => [],
@@ -225,8 +225,8 @@ final class MonthlyReportDataProvider
             $detailIndex = count($details);
             // Packed, positional contract; indexes must match MonthlyExcelReportGenerator.
             $details[] = [
-                $customerId, // 0: customer_id
-                $this->sharedDetailString($row->CustomerName, $detailStrings), // 1: customer_name
+                $carmakerId, // 0: customer_id
+                $this->sharedDetailString($row->CarMakerName, $detailStrings), // 1: customer_name
                 $modelId, // 2: model_type_id
                 $this->sharedDetailString($row->CarModelName, $detailStrings), // 3: model_type
                 $versionId, // 4: snapshot_version_id
@@ -334,7 +334,7 @@ final class MonthlyReportDataProvider
             ->join('dbo.SnapshotVersions as version', 'version.Id', '=', 'worksheet.SnapshotVersionId')
             ->join('dbo.Snapshots as snapshot', 'snapshot.Id', '=', 'version.SnapshotId')
             ->join('dbo.ImportBatches as batch', 'batch.Id', '=', 'version.ImportBatchId')
-            ->join('dbo.Customers as customer', 'customer.Id', '=', 'version.CustomerId')
+            ->join('dbo.CarMakers as carmaker', 'carmaker.Id', '=', 'version.CarMakerId')
             ->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
             ->leftJoin('dbo.SnapshotOrderDetails as detail', function ($join): void {
                 $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
@@ -359,7 +359,7 @@ final class MonthlyReportDataProvider
         if ($snapshotVersionIds !== []) {
             $query->whereIn('version.Id', $snapshotVersionIds);
         } elseif ($filters['customer_ids'] !== []) {
-            $query->whereIn('version.CustomerId', $filters['customer_ids'])
+            $query->whereIn('version.CarMakerId', $filters['customer_ids'])
                 ->where('version.IsActive', true);
         } else {
             $query->whereRaw('1 = 0');
@@ -373,8 +373,8 @@ final class MonthlyReportDataProvider
             $join->on('strict_cv.SnapshotVersionId', '=', 'version.Id')
                 ->on('strict_cv.ProductNo', '=', 'product.ProductNo');
         })->select([
-            'customer.Id as CustomerId',
-            'customer.CustomerName',
+            'carmaker.Id as CarMakerId',
+            'carmaker.CarMakerName',
             'model.Id as CarModelId',
             'model.CarModelName',
             'version.Id as SnapshotVersionId',
@@ -396,16 +396,16 @@ final class MonthlyReportDataProvider
             'strict_cv.CvMappingCount',
             'strict_cv.CvId',
             'strict_cv.CvCode',
-        ])->orderBy('customer.Id')->orderBy('model.Id')->orderBy('snapshot.SnapshotDate')
+        ])->orderBy('carmaker.Id')->orderBy('model.Id')->orderBy('snapshot.SnapshotDate')
             ->orderBy('version.Id')->orderBy('period.TimeChartYear')->orderBy('period.TimeChartMonth')
             ->orderBy('period.TimeChartWeek')->orderBy('period.SourceColumnNumber')
             ->orderBy('product.ProductNo')->orderBy('detail.Id');
     }
 
     public static function strictMappings(
-        array $customerIds = [],
+        array $carmakerIds = [],
         array $snapshotVersionIds = [],
-        bool $allCustomersWhenEmpty = false,
+        bool $allCarMakersWhenEmpty = false,
     ): Builder {
         $query = DB::table('dbo.SnapshotVersions as bound')
             ->join('dbo.ImportBatches as batch', 'batch.Id', '=', 'bound.ImportBatchId')
@@ -430,9 +430,9 @@ final class MonthlyReportDataProvider
 
         if ($snapshotVersionIds !== []) {
             $query->whereIn('bound.Id', $snapshotVersionIds);
-        } elseif ($customerIds !== []) {
-            $query->whereIn('bound.CustomerId', $customerIds)->where('bound.IsActive', true);
-        } elseif ($allCustomersWhenEmpty) {
+        } elseif ($carmakerIds !== []) {
+            $query->whereIn('bound.CarMakerId', $carmakerIds)->where('bound.IsActive', true);
+        } elseif ($allCarMakersWhenEmpty) {
             $query->where('bound.IsActive', true);
         } else {
             $query->whereRaw('1 = 0');
@@ -543,7 +543,7 @@ final class MonthlyReportDataProvider
         }
 
         foreach ($coverage as $monthKey => $monthCoverage) {
-            $customerId = (int) $monthCoverage['customer_id'];
+            $carmakerId = (int) $monthCoverage['customer_id'];
             $modelId = (int) $monthCoverage['model_type_id'];
             $snapshotRows = $monthCoverage['snapshots'] ?? [];
             $baselineKey = $monthCoverage['baseline_snapshot_key'];
@@ -580,7 +580,7 @@ final class MonthlyReportDataProvider
                     default => 'COMPARABLE',
                 };
                 $change = [
-                    'customer_id' => $customerId,
+                    'customer_id' => $carmakerId,
                     'customer_name' => $monthCoverage['customer_name'],
                     'model_type_id' => $modelId,
                     'model_type' => $monthCoverage['model_type'],
@@ -638,7 +638,7 @@ final class MonthlyReportDataProvider
                 ? MonthlyDecimal::subtract($latestTotal, $initialTotal)
                 : null;
             $summaries[] = [
-                'customer_id' => $customerId,
+                'customer_id' => $carmakerId,
                 'customer_name' => $monthCoverage['customer_name'],
                 'model_type_id' => $modelId,
                 'model_type' => $monthCoverage['model_type'],
@@ -672,7 +672,7 @@ final class MonthlyReportDataProvider
 
             if (! $pairAvailable) {
                 $withoutComparator[] = [
-                    'customer_id' => $customerId,
+                    'customer_id' => $carmakerId,
                     'model_type_id' => $modelId,
                     'year' => $monthCoverage['year'],
                     'month' => $monthCoverage['month'],
@@ -985,19 +985,19 @@ final class MonthlyReportDataProvider
         return [$first, $last];
     }
 
-    private function snapshotKey(int $customerId, int $modelId, int $versionId): string
+    private function snapshotKey(int $carmakerId, int $modelId, int $versionId): string
     {
-        return "{$customerId}:{$modelId}:{$versionId}";
+        return "{$carmakerId}:{$modelId}:{$versionId}";
     }
 
-    private function scopeKey(int $customerId, int $modelId): string
+    private function scopeKey(int $carmakerId, int $modelId): string
     {
-        return "{$customerId}:{$modelId}";
+        return "{$carmakerId}:{$modelId}";
     }
 
-    private function monthKey(int $customerId, int $modelId, int $year, int $month): string
+    private function monthKey(int $carmakerId, int $modelId, int $year, int $month): string
     {
-        return sprintf('%d:%d:%04d-%02d', $customerId, $modelId, $year, $month);
+        return sprintf('%d:%d:%04d-%02d', $carmakerId, $modelId, $year, $month);
     }
 
     private function coveragePeriodKey(?int $week, ?string $srIssueDate, ?string $etd): string

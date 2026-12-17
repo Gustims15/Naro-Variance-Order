@@ -36,9 +36,9 @@ final class CommitOrderImport extends QueuedOperation
     protected function lockDependencies(Connection $connection): void
     {
         CvVersionLock::acquire($connection, exclusive: false);
-        $customerId = ImportBatch::query()->where('UserId', $this->actorId)->whereKey($this->operationId)->value('CustomerId');
-        if ($customerId !== null) {
-            VarianceLock::acquire((int) $customerId);
+        $carmakerId = ImportBatch::query()->where('UserId', $this->actorId)->whereKey($this->operationId)->value('CarMakerId');
+        if ($carmakerId !== null) {
+            VarianceLock::acquire((int) $carmakerId);
         }
     }
 

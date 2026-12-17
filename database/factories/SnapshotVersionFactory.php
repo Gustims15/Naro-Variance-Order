@@ -15,9 +15,9 @@ class SnapshotVersionFactory extends Factory
     {
         return [
             'SnapshotId' => Snapshot::factory(),
-            'CustomerId' => fn (array $attributes): int => Snapshot::query()->findOrFail($attributes['SnapshotId'])->CustomerId,
+            'CarMakerId' => fn (array $attributes): int => Snapshot::query()->findOrFail($attributes['SnapshotId'])->CarMakerId,
             'ImportBatchId' => fn (array $attributes): int => ImportBatch::factory()
-                ->create(['CustomerId' => $attributes['CustomerId']])->Id,
+                ->create(['CarMakerId' => $attributes['CarMakerId']])->Id,
             'VersionNumber' => 1,
             'ReceivedDate' => '2026-01-01',
             'ActualUntilDate' => '2026-01-01',

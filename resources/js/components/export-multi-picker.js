@@ -13,8 +13,8 @@ export function createPickerSelection() {
         clear() { selected.clear(); },
     };
 }
-/** Empty ID selection retains the export API's existing "all customers" contract. */
-export function createExportMultiPicker(root, onChange, { entity = 'Customer', emptyMeansAll = true, valueType = 'number' } = {}) {
+/** Empty ID selection retains the export API's existing "all carmakers" contract. */
+export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', emptyMeansAll = true, valueType = 'number' } = {}) {
     const trigger = root.querySelector('button');
     const caption = root.querySelector('[data-picker-caption]');
     const panel = root.querySelector('.export-picker-panel');
@@ -75,7 +75,7 @@ export function createExportMultiPicker(root, onChange, { entity = 'Customer', e
         if (event.key === 'Escape') {
             event.preventDefault(); event.stopPropagation(); close(true);
         } else if (event.key === 'Enter' && event.target.matches('input')) {
-            // Searching/selecting customers must never submit the export form.
+            // Searching/selecting carmakers must never submit the export form.
             event.preventDefault();
             if (event.target.type === 'checkbox') event.target.click();
         } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {

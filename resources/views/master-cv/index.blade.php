@@ -4,7 +4,7 @@
 
 @section('content')
 <div class="page-stack" id="masterCvPage">
-    <p class="customer-alert customer-alert-success" data-cv-notice role="status" tabindex="-1" hidden></p>
+    <p class="carmaker-alert carmaker-alert-success" data-cv-notice role="status" tabindex="-1" hidden></p>
     <div class="page-stack" data-cv-list>
         @include('master-cv.listing')
     </div>

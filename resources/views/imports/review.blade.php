@@ -44,7 +44,7 @@
                     </svg>
                     <strong class="import-review-filename">{{ $batch->OriginalFileName }}</strong>
                 </div>
-                <span class="customer-status"
+                <span class="carmaker-status"
                       data-status="{{ $batch->statusKey() }}"
                       @if ($batch->isPollingStatus())
                           data-import-status="{{ route('imports.status', $batch->Id) }}"
@@ -81,13 +81,13 @@
             </dl>
 
             @if ($batch->IsDeleted)
-                <p class="customer-alert" role="status">Data impor ini telah dihapus.</p>
+                <p class="carmaker-alert" role="status">Data impor ini telah dihapus.</p>
             @elseif ($batch->Status === 'FAILED' && $errorCount === 0)
-                <p class="customer-alert customer-alert-error" role="alert">Impor gagal dipublikasikan. Unggah ulang file untuk meninjau data yang berlaku.</p>
+                <p class="carmaker-alert carmaker-alert-error" role="alert">Impor gagal dipublikasikan. Unggah ulang file untuk meninjau data yang berlaku.</p>
             @elseif ($batch->isExpiredDraft() || $batch->Status === 'EXPIRED')
-                <p class="customer-alert" role="status">Draft validasi ini telah kedaluwarsa. Unggah ulang file Excel untuk melanjutkan impor.</p>
+                <p class="carmaker-alert" role="status">Draft validasi ini telah kedaluwarsa. Unggah ulang file Excel untuk melanjutkan impor.</p>
             @elseif ($batch->Status === 'CANCELLED')
-                <p class="customer-alert" role="status">Draft impor ini telah dibatalkan.</p>
+                <p class="carmaker-alert" role="status">Draft impor ini telah dibatalkan.</p>
             @endif
 
             @foreach (['ERROR' => 'Kesalahan', 'WARNING' => 'Peringatan'] as $severity => $heading)

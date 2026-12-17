@@ -54,14 +54,14 @@ final class ExportController extends Controller
             return response()->json($workflow->status($request->user(), $batch), 202)->header('Cache-Control', 'no-store');
         }
         $filter = ExportFilter::fromArray($input);
-        foreach (['customer_ids' => 'dbo.Customers', 'model_ids' => 'dbo.CarModels'] as $field => $table) {
+        foreach (['customer_ids' => 'dbo.CarMakers', 'model_ids' => 'dbo.CarModels'] as $field => $table) {
             $ids = $filter->values[$field];
             $query = DB::table($table)->whereIntegerInRaw('Id', $ids);
             if ($field === 'model_ids' && $filter->values['customer_ids'] !== []) {
-                $query->whereIntegerInRaw('CustomerId', $filter->values['customer_ids']);
+                $query->whereIntegerInRaw('CarMakerId', $filter->values['customer_ids']);
             }
             if ($ids !== [] && $query->count() !== count($ids)) {
-                throw ValidationException::withMessages([$field => 'Pilihan customer/model tidak valid.']);
+                throw ValidationException::withMessages([$field => 'Pilihan carmaker/model tidak valid.']);
             }
         }
         if ($filter->values['mode'] === 'cv' && DB::table('dbo.MasterCvs')->whereIntegerInRaw('Id', $filter->values['cv_ids'])->count() !== count($filter->values['cv_ids'])) {
@@ -94,7 +94,7 @@ final class ExportController extends Controller
     public function options(Request $request)
     {
         $input = $request->validate([
-            'kind' => ['required', 'in:customers,models,products,cvs,families,years,months'],
+            'kind' => ['required', 'in:carmakers,models,products,cvs,families,years,months'],
             'report_period' => ['sometimes', 'in:weekly,monthly'],
             'customer_ids' => ['sometimes', 'array', 'max:1000'],
             'customer_ids.*' => ['integer', 'min:1', 'max:2147483647'],
@@ -129,9 +129,9 @@ final class ExportController extends Controller
             throw ValidationException::withMessages(['end_date' => 'Tanggal akhir mendahului tanggal awal.']);
         }
         $base = ExportScope::identities($input);
-        if ($input['kind'] === 'customers') {
-            $data = $base->join('dbo.Customers as c', 'c.Id', '=', 'v.CustomerId')->distinct()->orderBy('c.CustomerName')
-                ->get(['c.Id as id', 'c.CustomerName as label']);
+        if ($input['kind'] === 'carmakers') {
+            $data = $base->join('dbo.CarMakers as c', 'c.Id', '=', 'v.CarMakerId')->distinct()->orderBy('c.CarMakerName')
+                ->get(['c.Id as id', 'c.CarMakerName as label']);
         } else {
             if ($input['kind'] === 'models') {
                 $data = $base->join('dbo.CarModels as model', 'model.Id', '=', 'p.CarModelId')
@@ -164,9 +164,9 @@ final class ExportController extends Controller
     {
         $base = MonthlyReportDataProvider::monthlyOrderRows($input);
 
-        if ($input['kind'] === 'customers') {
-            return $base->join('dbo.Customers as c', 'c.Id', '=', 'v.CustomerId')
-                ->distinct()->orderBy('c.CustomerName')->get(['c.Id as id', 'c.CustomerName as label'])->all();
+        if ($input['kind'] === 'carmakers') {
+            return $base->join('dbo.CarMakers as c', 'c.Id', '=', 'v.CarMakerId')
+                ->distinct()->orderBy('c.CarMakerName')->get(['c.Id as id', 'c.CarMakerName as label'])->all();
         }
         if ($input['kind'] === 'models') {
             return $base->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
@@ -188,15 +188,15 @@ final class ExportController extends Controller
                 ->get(['p.Family as id', 'p.Family as label'])->all();
         }
 
-        $customerIds = $input['customer_ids'] ?? [];
-        if ($customerIds === []) {
-            $customerIds = (clone $base)->distinct()->select('v.CustomerId')
-                ->orderBy('v.CustomerId')->pluck('v.CustomerId')
+        $carmakerIds = $input['customer_ids'] ?? [];
+        if ($carmakerIds === []) {
+            $carmakerIds = (clone $base)->distinct()->select('v.CarMakerId')
+                ->orderBy('v.CarMakerId')->pluck('v.CarMakerId')
                 ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
         }
 
         $cvs = $base->joinSub(
-            MonthlyReportDataProvider::strictMappings($customerIds),
+            MonthlyReportDataProvider::strictMappings($carmakerIds),
             'strict_cv',
             function ($join): void {
                 $join->on('strict_cv.SnapshotVersionId', '=', 'v.Id')

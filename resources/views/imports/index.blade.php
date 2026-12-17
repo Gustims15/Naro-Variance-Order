@@ -27,13 +27,13 @@
 
 <div class="page-stack import-page" id="importPage">
     @if (session('status'))
-        <div class="customer-alert customer-alert-success" role="status">
+        <div class="carmaker-alert carmaker-alert-success" role="status">
             <p>{{ session('status') }}</p>
         </div>
     @endif
 
     @if ($errors->any() && ! $reviewOpen)
-        <div class="customer-alert customer-alert-error" role="alert">
+        <div class="carmaker-alert carmaker-alert-error" role="alert">
             <ul class="import-error-list">
                 @foreach ($errors->all() as $error)
                     <li>{{ $error }}</li>
@@ -54,7 +54,7 @@
                 </span>
                 <div>
                     <h2 class="import-card-title" id="uploadOrderTitle">Unggah Data Order</h2>
-                    <p class="import-card-subtitle">Masukkan file Excel mingguan dari customer.</p>
+                    <p class="import-card-subtitle">Masukkan file Excel mingguan dari carmaker.</p>
                 </div>
             </div>
         </header>
@@ -68,24 +68,24 @@
 
                 <div class="form-grid">
                     <div class="field">
-                        <label for="importCustomer">Customer</label>
+                        <label for="importCarMaker">CarMaker</label>
 
                         <select class="form-control"
-                                id="importCustomer"
+                                id="importCarMaker"
                                 name="customer_id"
                                 required
-                                @disabled($customers->isEmpty())>
+                                @disabled($carmakers->isEmpty())>
 
                             <option value="">
-                                {{ $customers->isEmpty()
-                                    ? 'Belum ada Customer aktif'
-                                    : 'Pilih Customer' }}
+                                {{ $carmakers->isEmpty()
+                                    ? 'Belum ada CarMaker aktif'
+                                    : 'Pilih CarMaker' }}
                             </option>
 
-                            @foreach ($customers as $customer)
-                                <option value="{{ $customer->Id }}"
-                                        @selected((string) old('customer_id') === (string) $customer->Id)>
-                                    {{ $customer->CustomerName }}
+                            @foreach ($carmakers as $carmaker)
+                                <option value="{{ $carmaker->Id }}"
+                                        @selected((string) old('customer_id') === (string) $carmaker->Id)>
+                                    {{ $carmaker->CarMakerName }}
                                 </option>
                             @endforeach
 
@@ -154,7 +154,7 @@
 
                 <div class="import-form-footer">
                     <p class="import-form-status" id="importMessage" role="status" aria-live="polite"></p>
-                    <button class="btn btn-primary" type="submit" id="importValidateButton" @disabled($customers->isEmpty())>Validasi File</button>
+                    <button class="btn btn-primary" type="submit" id="importValidateButton" @disabled($carmakers->isEmpty())>Validasi File</button>
                 </div>
             </form>
         </div>
@@ -181,11 +181,11 @@
                            placeholder="Cari nama file..."
                            aria-label="Cari nama file">
 
-                    <select name="customer_id" class="form-control" aria-label="Filter Customer">
-                        <option value="">Semua Customer</option>
-                        @foreach ($historyCustomers as $customer)
-                            <option value="{{ $customer->Id }}" @selected((string) ($filterParams['customer_id'] ?? '') === (string) $customer->Id)>
-                                {{ $customer->CustomerName }}{{ $customer->IsActive ? '' : ' (Nonaktif)' }}
+                    <select name="customer_id" class="form-control" aria-label="Filter CarMaker">
+                        <option value="">Semua CarMaker</option>
+                        @foreach ($historyCarMakers as $carmaker)
+                            <option value="{{ $carmaker->Id }}" @selected((string) ($filterParams['customer_id'] ?? '') === (string) $carmaker->Id)>
+                                {{ $carmaker->CarMakerName }}{{ $carmaker->IsActive ? '' : ' (Nonaktif)' }}
                             </option>
                         @endforeach
                     </select>
@@ -217,7 +217,7 @@
                             <tr>
                                 <th scope="col">Tanggal Data Input</th>
                                 <th scope="col">Nama File</th>
-                                <th scope="col">Customer</th>
+                                <th scope="col">CarMaker</th>
                                 <th scope="col">Status</th>
                                 <th scope="col">Produk</th>
                                 <th scope="col">Actual sampai</th>
@@ -245,9 +245,9 @@
                                             <a class="import-file-link" href="{{ route('imports.index', $detailQuery) }}">{{ $item->OriginalFileName }}</a>
                                         </span>
                                     </td>
-                                    <td>{{ $item->customer?->CustomerName ?? '—' }}</td>
+                                    <td>{{ $item->carmaker?->CarMakerName ?? '—' }}</td>
                                     <td>
-                                        <span class="customer-status"
+                                        <span class="carmaker-status"
                                               data-status="{{ $item->statusKey() }}"
                                               @if ($item->isPollingStatus())
                                                   data-import-status="{{ route('imports.status', $item->Id) }}"
@@ -280,7 +280,7 @@
                                                         data-delete-import
                                                         data-delete-url="{{ route('imports.destroy', $item->Id) }}"
                                                         data-delete-file="{{ $item->OriginalFileName }}"
-                                                        data-delete-customer="{{ $item->customer?->CustomerName ?? '—' }}"
+                                                        data-delete-carmaker="{{ $item->carmaker?->CarMakerName ?? '—' }}"
                                                         data-delete-date="{{ $item->SnapshotDate?->format('d/m/Y') ?? '—' }}"
                                                         data-delete-completed="{{ $item->Status === 'COMPLETED' ? '1' : '0' }}">
                                                     <svg class="action-popover-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -332,8 +332,8 @@
                 <dl class="cv-file-details">
                     <dt>Nama File</dt>
                     <dd id="deleteImportFileName"></dd>
-                    <dt>Customer</dt>
-                    <dd id="deleteImportCustomerName"></dd>
+                    <dt>CarMaker</dt>
+                    <dd id="deleteImportCarMakerName"></dd>
                     <dt>Tanggal Data Input</dt>
                     <dd id="deleteImportSnapshotDate"></dd>
                 </dl>
@@ -345,12 +345,12 @@
         </form>
     </dialog>
 
-    <template id="importExportCustomerOptions">
-        <option value="all">Semua Customer</option>
+    <template id="importExportCarMakerOptions">
+        <option value="all">Semua CarMaker</option>
 
-        @foreach ($exportCustomers as $customer)
-            <option value="{{ $customer->Id }}">
-                {{ $customer->CustomerName }}{{ $customer->IsActive ? '' : ' (Nonaktif)' }}
+        @foreach ($exportCarMakers as $carmaker)
+            <option value="{{ $carmaker->Id }}">
+                {{ $carmaker->CarMakerName }}{{ $carmaker->IsActive ? '' : ' (Nonaktif)' }}
             </option>
         @endforeach
     </template>

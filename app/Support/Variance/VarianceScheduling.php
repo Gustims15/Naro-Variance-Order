@@ -19,24 +19,24 @@ final class VarianceScheduling
 
     public function __construct(private readonly AuditService $audit) {}
 
-    public function activeVersions(int $customerId): Builder
+    public function activeVersions(int $carmakerId): Builder
     {
         return DB::table('dbo.SnapshotVersions as v')
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
-            ->where('v.CustomerId', $customerId)->where('v.IsActive', true)
+            ->where('v.CarMakerId', $carmakerId)->where('v.IsActive', true)
             ->where('v.IsDeleted', false)->where('b.IsDeleted', false)->where('b.Status', 'COMPLETED');
     }
 
     public function changed(int $snapshotId, User $actor, bool $includeSuccessor = true): void
     {
         $snapshot = Snapshot::query()->findOrFail($snapshotId);
-        VarianceLock::acquire($snapshot->CustomerId);
+        VarianceLock::acquire($snapshot->CarMakerId);
         $date = $snapshot->SnapshotDate->toDateString();
-        $active = $this->activeVersions($snapshot->CustomerId)
+        $active = $this->activeVersions($snapshot->CarMakerId)
             ->where('s.Id', $snapshotId)->first(['v.Id', 'v.ActualUntilDate']);
         $successor = $includeSuccessor
-            ? $this->activeVersions($snapshot->CustomerId)->where('s.SnapshotDate', '>', $date)
+            ? $this->activeVersions($snapshot->CarMakerId)->where('s.SnapshotDate', '>', $date)
                 ->orderBy('s.SnapshotDate')->first(['v.Id', 'v.ActualUntilDate', 's.SnapshotDate'])
             : null;
 
@@ -52,7 +52,7 @@ final class VarianceScheduling
                 continue;
             }
             [$version, $targetDate] = $target;
-            $previous = $this->activeVersions($snapshot->CustomerId)->where('s.SnapshotDate', '<', $targetDate)
+            $previous = $this->activeVersions($snapshot->CarMakerId)->where('s.SnapshotDate', '<', $targetDate)
                 ->orderByDesc('s.SnapshotDate')->value('v.Id');
             $current = VarianceRun::query()->where('LatestVersionId', $version->Id)->where('IsCurrent', true)->first();
             if ($current !== null && $current->PreviousVersionId === ($previous === null ? null : (int) $previous)
@@ -74,7 +74,7 @@ final class VarianceScheduling
             if ($queue->getDatabase() !== DB::connection()) {
                 throw new LogicException('Variance queue must share the snapshot transaction.');
             }
-            $ticket = $queue->push(new CalculateVariance($run->Id, $snapshot->CustomerId, $actor->Id), queue: QueuedOperation::QUEUE);
+            $ticket = $queue->push(new CalculateVariance($run->Id, $snapshot->CarMakerId, $actor->Id), queue: QueuedOperation::QUEUE);
             if (! is_numeric($ticket) || (int) $ticket < 1) {
                 throw new LogicException('Variance queue ticket was not persisted.');
             }
@@ -85,15 +85,15 @@ final class VarianceScheduling
         }
     }
 
-    public function isApplicable(VarianceRun $run, int $customerId): bool
+    public function isApplicable(VarianceRun $run, int $carmakerId): bool
     {
-        $latest = $this->activeVersions($customerId)->where('v.Id', $run->LatestVersionId)
+        $latest = $this->activeVersions($carmakerId)->where('v.Id', $run->LatestVersionId)
             ->first(['s.SnapshotDate', 'v.ActualUntilDate']);
         if ($latest === null || $run->AlgorithmVersion !== self::ALGORITHM
             || substr((string) $latest->ActualUntilDate, 0, 10) !== $run->ActualUntilDate->toDateString()) {
             return false;
         }
-        $previous = $this->activeVersions($customerId)->where('s.SnapshotDate', '<', $latest->SnapshotDate)
+        $previous = $this->activeVersions($carmakerId)->where('s.SnapshotDate', '<', $latest->SnapshotDate)
             ->orderByDesc('s.SnapshotDate')->value('v.Id');
 
         return $run->PreviousVersionId === ($previous === null ? null : (int) $previous);

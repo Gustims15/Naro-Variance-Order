@@ -2,7 +2,7 @@
     <form method="post" action="{{ route('master-cv.layout', $draft) }}" class="review-modal-stack" data-cv-fetch="layout">
         @csrf
         <div class="modal-body review-modal-body">
-            <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
+            <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
             <dl class="cv-file-details"><dt>Nama file</dt><dd>{{ $state['filename'] }}</dd></dl>
             <p class="form-note">Pilih worksheet, baris judul, dan kolom yang berisi Product No. serta CV.</p>
             <div class="cv-layout-form">
@@ -41,9 +41,9 @@
     <form method="post" action="{{ route('master-cv.commit', $draft) }}" class="review-modal-stack" data-cv-fetch="commit">
         @csrf
         <div class="modal-body review-modal-body">
-            <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
+            <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
             @if ($notice)
-                <p class="customer-alert" role="status">{{ $notice }}</p>
+                <p class="carmaker-alert" role="status">{{ $notice }}</p>
             @endif
             <dl class="cv-file-details"><dt>Nama file</dt><dd>{{ $state['filename'] }}</dd></dl>
             <dl class="cv-metrics">
@@ -60,7 +60,7 @@
             </dl>
             <p class="form-note">{{ number_format($preview['input_rows'], 0, ',', '.') }} baris input · {{ number_format($preview['duplicates'], 0, ',', '.') }} duplikat · {{ number_format($preview['counts']['deactivated'], 0, ',', '.') }} dinonaktifkan</p>
             @if ($preview['error_count'] === 0 && $preview['warning_count'] === 0)
-                <p class="customer-alert customer-alert-success" role="status">Seluruh data valid. {{ $changeCount ? 'Tinjau ringkasan sebelum menyimpan.' : 'Tidak ada perubahan mapping yang perlu disimpan.' }}</p>
+                <p class="carmaker-alert carmaker-alert-success" role="status">Seluruh data valid. {{ $changeCount ? 'Tinjau ringkasan sebelum menyimpan.' : 'Tidak ada perubahan mapping yang perlu disimpan.' }}</p>
             @endif
             @foreach (['errors' => 'Kesalahan', 'warnings' => 'Peringatan'] as $key => $label)
                 @if ($preview[$key] !== [])

@@ -41,7 +41,23 @@ final class ExportMaterializationTest extends TestCase
         $statement->expects(self::once())->method('closeCursor')->willReturn(true);
         $pdo = $this->createMock(PDO::class);
         $pdo->expects(self::once())->method('prepare')->willReturn($statement);
-        $pdo->expects(self::once())->method('exec')->with(self::stringContains('DROP TABLE IF EXISTS #ExportResult'))->willReturn(0);
+        $pdo->expects(self::once())
+            ->method('exec')
+            ->with(self::callback(static function (string $sql): bool {
+                $prefix = 'DROP TABLE IF EXISTS ';
+
+                if (! str_starts_with($sql, $prefix)) {
+                    return false;
+                }
+
+                $tables = array_map(
+                    'trim',
+                    explode(',', substr($sql, strlen($prefix)))
+                );
+
+                return in_array('#ExportResult', $tables, true);
+            }))
+            ->willReturn(0);
         $batches = iterator_to_array($this->stream($pdo, 2));
         self::assertCount(2, $batches);
         self::assertCount(2, $batches[0]);

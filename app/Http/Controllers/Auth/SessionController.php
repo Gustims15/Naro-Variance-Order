@@ -118,7 +118,7 @@ class SessionController extends Controller
             'dashboard' => Permission::ViewDashboard,
             'imports.index' => Permission::ImportOrders,
             'master-cv.index' => Permission::ViewMasterCv,
-            'customers.index' => Permission::ManageCustomers,
+            'carmakers.index' => Permission::ManageCarMakers,
             'users.index' => Permission::ManageUsers,
             'activity-logs.index' => Permission::ViewActivityLogs,
             'profile.password' => null,

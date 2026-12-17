@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class VarianceLock
 {
-    public static function acquire(int $customerId): void
+    public static function acquire(int $carmakerId): void
     {
         if (DB::transactionLevel() < 1) {
             throw new LogicException('Variance requires an active transaction.');
@@ -20,9 +20,9 @@ final class VarianceLock
             EXEC @status = sys.sp_getapplock @Resource = ?, @LockOwner = 'Transaction',
                 @LockMode = 'Exclusive', @LockTimeout = 5000;
             SELECT @status;
-            SQL, ['NoraPpc.Variance.Customer.'.$customerId], false);
+            SQL, ['NoraPpc.Variance.Customer.'.$carmakerId], false);
         if (! is_numeric($status) || (int) $status < 0) {
-            throw new RuntimeException('Could not acquire the customer variance lock.');
+            throw new RuntimeException('Could not acquire the carmaker variance lock.');
         }
     }
 }

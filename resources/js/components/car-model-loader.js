@@ -49,7 +49,7 @@ export function createCarModelLoader({
         }
     }
 
-    function validateResponse(payload, customerId) {
+    function validateResponse(payload, carmakerId) {
 
         if (!Array.isArray(payload?.data)) {
             throw new Error('Invalid Car Model response.');
@@ -73,10 +73,10 @@ export function createCarModelLoader({
             }
 
             if (
-                customerId !== 'all' &&
-                String(model.customer_id) !== customerId
+                carmakerId !== 'all' &&
+                String(model.customer_id) !== carmakerId
             ) {
-                throw new Error('Car Model Customer mismatch.');
+                throw new Error('Car Model CarMaker mismatch.');
             }
 
             ids.add(model.id);
@@ -86,11 +86,11 @@ export function createCarModelLoader({
     }
 
     async function load(
-        customerId = 'all',
+        carmakerId = 'all',
         selectedModelId = 'all'
     ) {
 
-        customerId = String(customerId);
+        carmakerId = String(carmakerId);
         selectedModelId = String(selectedModelId);
 
         cancel();
@@ -127,10 +127,10 @@ export function createCarModelLoader({
                 throw new Error('Invalid Car Model endpoint.');
             }
 
-            if (customerId !== 'all') {
+            if (carmakerId !== 'all') {
                 url.searchParams.set(
                     'customer_id',
-                    customerId
+                    carmakerId
                 );
             } else {
                 url.searchParams.delete('customer_id');
@@ -162,7 +162,7 @@ export function createCarModelLoader({
 
             const models = validateResponse(
                 payload,
-                customerId
+                carmakerId
             );
 
             const fragment =
@@ -170,7 +170,7 @@ export function createCarModelLoader({
 
             for (const model of models) {
 
-                const label = customerId === 'all'
+                const label = carmakerId === 'all'
                     ? `${model.name} — ${model.customer_name}`
                     : model.name;
 

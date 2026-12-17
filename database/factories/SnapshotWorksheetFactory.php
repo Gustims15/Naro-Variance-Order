@@ -16,7 +16,7 @@ class SnapshotWorksheetFactory extends Factory
         return [
             'SnapshotVersionId' => SnapshotVersion::factory(),
             'CarModelId' => fn (array $attributes): int => CarModel::factory()->create([
-                'CustomerId' => SnapshotVersion::query()->findOrFail($attributes['SnapshotVersionId'])->CustomerId,
+                'CarMakerId' => SnapshotVersion::query()->findOrFail($attributes['SnapshotVersionId'])->CarMakerId,
             ])->Id,
             'WorksheetName' => fake()->unique()->bothify('Sheet-####'),
             'WorksheetOrder' => 1,

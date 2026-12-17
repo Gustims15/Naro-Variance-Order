@@ -1,10 +1,10 @@
 <?php
 
-namespace App\Support\Customers;
+namespace App\Support\CarMakers;
 
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
-final class CustomerManagement
+final class CarMakerManagement
 {
     public function __construct(
         private readonly AuditService $audit,
@@ -24,37 +24,37 @@ final class CustomerManagement
         User $actor,
         string $name,
         bool $isActive = true,
-    ): Customer {
-        return $this->write($actor, function (User $verifiedActor) use ($name, $isActive): Customer {
-            $customer = new Customer;
+    ): CarMaker {
+        return $this->write($actor, function (User $verifiedActor) use ($name, $isActive): CarMaker {
+            $carmaker = new CarMaker;
 
-            $customer->forceFill([
-                'CustomerName' => $name,
+            $carmaker->forceFill([
+                'CarMakerName' => $name,
                 'IsActive' => $isActive,
             ]);
 
-            $customer->save();
-            $this->audit->record(ActivityEvent::CustomerCreated, $verifiedActor, $customer->Id, after: $customer->getAttributes());
+            $carmaker->save();
+            $this->audit->record(ActivityEvent::CarMakerCreated, $verifiedActor, $carmaker->Id, after: $carmaker->getAttributes());
 
-            return $customer;
+            return $carmaker;
         });
     }
 
     public function update(
         User $actor,
-        Customer $customer,
+        CarMaker $carmaker,
         string $name,
         bool $isActive,
-    ): Customer {
-        return $this->write($actor, function (User $verifiedActor) use ($customer, $name, $isActive): Customer {
-            $target = Customer::query()
+    ): CarMaker {
+        return $this->write($actor, function (User $verifiedActor) use ($carmaker, $name, $isActive): CarMaker {
+            $target = CarMaker::query()
                 ->notDeleted()
                 ->lockForUpdate()
-                ->findOrFail($customer->getKey());
+                ->findOrFail($carmaker->getKey());
 
             $before = $target->getAttributes();
             $target->forceFill([
-                'CustomerName' => $name,
+                'CarMakerName' => $name,
                 'IsActive' => $isActive,
             ]);
 
@@ -67,14 +67,14 @@ final class CustomerManagement
 
     public function setStatus(
         User $actor,
-        Customer $customer,
+        CarMaker $carmaker,
         bool $isActive,
-    ): Customer {
-        return $this->write($actor, function (User $verifiedActor) use ($customer, $isActive): Customer {
-            $target = Customer::query()
+    ): CarMaker {
+        return $this->write($actor, function (User $verifiedActor) use ($carmaker, $isActive): CarMaker {
+            $target = CarMaker::query()
                 ->notDeleted()
                 ->lockForUpdate()
-                ->findOrFail($customer->getKey());
+                ->findOrFail($carmaker->getKey());
 
             $before = $target->getAttributes();
             $target->forceFill([
@@ -88,27 +88,27 @@ final class CustomerManagement
         });
     }
 
-    public function delete(User $actor, Customer $customer): Customer
+    public function delete(User $actor, CarMaker $carmaker): CarMaker
     {
-        return $this->write($actor, function (User $verifiedActor) use ($customer): Customer {
-            Gate::forUser($verifiedActor)->authorize(Permission::DeleteCustomers->value);
+        return $this->write($actor, function (User $verifiedActor) use ($carmaker): CarMaker {
+            Gate::forUser($verifiedActor)->authorize(Permission::DeleteCarMakers->value);
 
-            $target = Customer::query()->notDeleted()->lockForUpdate()->findOrFail($customer->getKey());
+            $target = CarMaker::query()->notDeleted()->lockForUpdate()->findOrFail($carmaker->getKey());
             $before = $target->getAttributes();
             $target->forceFill(['IsDeleted' => true, 'IsActive' => false])->save();
-            $this->audit->record(ActivityEvent::CustomerDeleted, $verifiedActor, $target->Id, $before, $target->getAttributes());
+            $this->audit->record(ActivityEvent::CarMakerDeleted, $verifiedActor, $target->Id, $before, $target->getAttributes());
 
             return $target;
         });
     }
 
     /** @param array<string, mixed> $before */
-    private function recordChanges(User $actor, Customer $customer, array $before): void
+    private function recordChanges(User $actor, CarMaker $carmaker, array $before): void
     {
-        foreach ([ActivityEvent::CustomerEdited, ActivityEvent::CustomerStatusChanged] as $event) {
-            $changed = array_intersect_key($customer->getChanges(), array_flip($event->fields()));
+        foreach ([ActivityEvent::CarMakerEdited, ActivityEvent::CarMakerStatusChanged] as $event) {
+            $changed = array_intersect_key($carmaker->getChanges(), array_flip($event->fields()));
             if ($changed !== []) {
-                $this->audit->record($event, $actor, $customer->Id, array_intersect_key($before, $changed), $changed);
+                $this->audit->record($event, $actor, $carmaker->Id, array_intersect_key($before, $changed), $changed);
             }
         }
     }
@@ -116,19 +116,19 @@ final class CustomerManagement
     private function write(
         User $actor,
         Closure $operation,
-    ): Customer {
+    ): CarMaker {
         try {
-            return DB::transaction(function () use ($actor, $operation): Customer {
+            return DB::transaction(function () use ($actor, $operation): CarMaker {
                 $verifiedActor = User::query()
                     ->lockForUpdate()
                     ->findOrFail($actor->getKey());
 
                 Gate::forUser($verifiedActor)
-                    ->authorize(Permission::ManageCustomers->value);
+                    ->authorize(Permission::ManageCarMakers->value);
 
                 return $this->audit->runWithContext(
                     new AuditContext($verifiedActor->User),
-                    fn (): Customer => $operation($verifiedActor),
+                    fn (): CarMaker => $operation($verifiedActor),
                 );
             });
         } catch (QueryException $exception) {
@@ -136,7 +136,7 @@ final class CustomerManagement
 
             if (in_array($errorCode, [2601, 2627], true)) {
                 throw ValidationException::withMessages([
-                    'name' => 'Nama Customer sudah terdaftar.',
+                    'name' => 'Nama CarMaker sudah terdaftar.',
                 ]);
             }
 

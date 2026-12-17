@@ -13,10 +13,10 @@ enum ActivityEvent: string
     case UserRoleChanged = 'users.role';
     case UserStatusChanged = 'users.status';
     case UserPasswordChanged = 'users.password';
-    case CustomerCreated = 'customers.create';
-    case CustomerEdited = 'customers.edit';
-    case CustomerStatusChanged = 'customers.status';
-    case CustomerDeleted = 'customers.delete';
+    case CarMakerCreated = 'customers.create';
+    case CarMakerEdited = 'customers.edit';
+    case CarMakerStatusChanged = 'customers.status';
+    case CarMakerDeleted = 'customers.delete';
     case CvCreated = 'master_cv.create';
     case CvEdited = 'master_cv.edit';
     case CvDeactivated = 'master_cv.deactivate';
@@ -64,10 +64,10 @@ enum ActivityEvent: string
             self::UserRoleChanged => 'Ubah role pengguna',
             self::UserStatusChanged => 'Ubah status akun',
             self::UserPasswordChanged => 'Ubah password',
-            self::CustomerCreated => 'Tambah customer',
-            self::CustomerEdited => 'Edit customer',
-            self::CustomerStatusChanged => 'Ubah status customer',
-            self::CustomerDeleted => 'Hapus customer',
+            self::CarMakerCreated => 'Tambah carmaker',
+            self::CarMakerEdited => 'Edit carmaker',
+            self::CarMakerStatusChanged => 'Ubah status carmaker',
+            self::CarMakerDeleted => 'Hapus carmaker',
             self::CvCreated => 'Tambah Master CV',
             self::CvEdited => 'Edit Master CV',
             self::CvDeactivated => 'Nonaktifkan Master CV',
@@ -102,10 +102,10 @@ enum ActivityEvent: string
             self::UserCreated => ['User', 'FullName', 'Role', 'IsActive'],
             self::UserEdited => ['User', 'FullName', 'NikChanged'],
             self::UserRoleChanged => ['Role'],
-            self::UserStatusChanged, self::CustomerStatusChanged => ['IsActive'],
-            self::CustomerCreated => ['CustomerName', 'IsActive'],
-            self::CustomerEdited => ['CustomerName'],
-            self::CustomerDeleted => ['CustomerName', 'IsActive', 'IsDeleted'],
+            self::UserStatusChanged, self::CarMakerStatusChanged => ['IsActive'],
+            self::CarMakerCreated => ['CarMakerName', 'IsActive'],
+            self::CarMakerEdited => ['CarMakerName'],
+            self::CarMakerDeleted => ['CarMakerName', 'IsActive', 'IsDeleted'],
             self::CvCreated, self::CvEdited, self::CvDeactivated, self::CvReactivated, self::CvDeleted => ['ProductNo', 'CvCode', 'IsActive'],
             self::CvImported => ['Input', 'New', 'Changed', 'Unchanged', 'Deactivated', 'Duplicates'],
             self::OrderImported, self::OrderValidated => ['Worksheets', 'Products', 'Periods', 'Details', 'Duplicate'],
@@ -125,7 +125,7 @@ enum ActivityEvent: string
         return [
             'authentication' => 'Autentikasi',
             'users' => 'Kelola Pengguna',
-            'customers' => 'Master Customer',
+            'customers' => 'Master CarMaker',
             'master_cv' => 'Master CV',
             'order_import' => 'Impor Data Order',
             'operations' => 'Tindakan Pengguna',

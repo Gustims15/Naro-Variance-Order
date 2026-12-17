@@ -42,7 +42,7 @@ final class ExcelReportGenerator
     public function generate(User $actor, int $requestId, string $type = self::ORDER, ?callable $progress = null): array
     {
         if (! in_array($type, [self::ORDER, self::ORDER_VARIANCE], true) || self::$building) {
-            throw new LogicException('Select one supported report and generate one customer workbook at a time.');
+            throw new LogicException('Select one supported report and generate one carmaker workbook at a time.');
         }
         self::$building = true;
         $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
@@ -68,7 +68,7 @@ final class ExcelReportGenerator
             $phase = 'query_mapping';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
-            [$models, $customer] = $this->spool($actor, $requestId, $type, $spool);
+            [$models, $carmaker] = $this->spool($actor, $requestId, $type, $spool);
             $durations['query_ms'] = $this->provider->queryNanoseconds() / 1_000_000;
             $durations['mapping_spool_ms'] = (hrtime(true) - $phaseStarted - $this->provider->queryNanoseconds()) / 1_000_000;
             if ($progress !== null) {
@@ -116,7 +116,7 @@ final class ExcelReportGenerator
             if ($size === false || $size < 1) {
                 throw new RuntimeException('Workbook was not written.');
             }
-            $name = 'customer-'.$customer['id'].'-'.bin2hex(random_bytes(16)).'.xlsx';
+            $name = 'carmaker-'.$carmaker['id'].'-'.bin2hex(random_bytes(16)).'.xlsx';
             if (! rename($temporary, $directory.DIRECTORY_SEPARATOR.$name)) {
                 throw new RuntimeException('Could not finalize workbook.');
             }
@@ -153,7 +153,7 @@ final class ExcelReportGenerator
     /** @param resource $stream */
     private function spool(User $actor, int $requestId, string $type, $stream): array
     {
-        [$models, $customer] = $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true), $type, $stream);
+        [$models, $carmaker] = $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true), $type, $stream);
         // Always use the manifest, never shrink the selected range because a filter
         // or missing product removes rows from the first or last snapshot.
         $snapshots = $this->provider->outputSnapshots();
@@ -166,7 +166,7 @@ final class ExcelReportGenerator
         }
         unset($model);
 
-        return [$models, $customer];
+        return [$models, $carmaker];
     }
 
     /** @param iterable<list<object>> $batches
@@ -182,7 +182,7 @@ final class ExcelReportGenerator
         }
         $models = [];
         $seenSnapshots = [];
-        $customer = null;
+        $carmaker = null;
         $lastProduct = $lastPair = null;
         $lastModel = $lastProductNo = $lastVersionId = $lastProductId = null;
         $product = $pair = null;
@@ -192,9 +192,9 @@ final class ExcelReportGenerator
             $buffer = '';
             foreach ($batch as $record) {
                 $row = (array) $record;
-                $customer ??= ['id' => $row['CustomerId'], 'name' => $row['CustomerName']];
-                if ($row['CustomerId'] !== $customer['id']) {
-                    throw new LogicException('A workbook cannot contain multiple customers.');
+                $carmaker ??= ['id' => $row['CarMakerId'], 'name' => $row['CarMakerName']];
+                if ($row['CarMakerId'] !== $carmaker['id']) {
+                    throw new LogicException('A workbook cannot contain multiple carmakers.');
                 }
                 $seenSnapshots[$row['SnapshotVersionId']] ??= [
                     'SnapshotVersionId' => $row['SnapshotVersionId'],
@@ -266,7 +266,7 @@ final class ExcelReportGenerator
             unset($buffer);
             $this->capacity($models);
         }
-        if ($models === [] || $customer === null) {
+        if ($models === [] || $carmaker === null) {
             throw new ExportRejected('No export data matches the manifest filters.');
         }
         $endpoints = WeeklyEndpointVariance::endpoints($seenSnapshots);
@@ -276,7 +276,7 @@ final class ExcelReportGenerator
         }
         unset($model);
 
-        return [$models, $customer];
+        return [$models, $carmaker];
     }
 
     private function column(?string $etd): string
@@ -575,7 +575,7 @@ final class ExcelReportGenerator
     private function assertLastRow(int $row): void
     {
         if ($row > 1048576) {
-            throw new ExportRejected('Customer workbook exceeds Excel capacity; narrow the export filters.');
+            throw new ExportRejected('CarMaker workbook exceeds Excel capacity; narrow the export filters.');
         }
     }
 
@@ -625,7 +625,7 @@ final class ExcelReportGenerator
         foreach ($models as $model) {
             $columns = max(8, 7 + count($model['columns']));
             if ($columns > 16384 || $model['rows'] > 1048576) {
-                throw new ExportRejected('Customer workbook exceeds Excel capacity; narrow the export filters.');
+                throw new ExportRejected('CarMaker workbook exceeds Excel capacity; narrow the export filters.');
             }
         }
         $this->memoryGuard();

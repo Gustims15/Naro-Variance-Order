@@ -23,7 +23,7 @@
                 <span data-reset-username>{{ $resetAccount?->User }}</span>
             </div>
             @if ($errors->resetUserPassword->any())
-                <div class="customer-alert customer-alert-error" role="alert" data-reset-errors>
+                <div class="carmaker-alert carmaker-alert-error" role="alert" data-reset-errors>
                     <ul class="users-errors">
                         @foreach ($errors->resetUserPassword->all() as $error)
                             <li>{{ $error }}</li>

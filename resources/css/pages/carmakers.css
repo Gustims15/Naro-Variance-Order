@@ -1,8 +1,8 @@
-.customers-title {
+.carmakers-title {
     font: inherit;
 }
 
-.customers-pagination {
+.carmakers-pagination {
     color: var(--text-secondary);
     font-size: 13px;
     display: flex;
@@ -13,14 +13,14 @@
     margin-top: 12px;
 }
 
-.customer-actions {
+.carmaker-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
 }
 
-.customer-alert {
+.carmaker-alert {
     padding: 10px 12px;
     margin-bottom: 12px;
     border: 1px solid transparent;
@@ -29,46 +29,46 @@
     line-height: 1.5;
 }
 
-.customer-alert-success {
+.carmaker-alert-success {
     color: #166534;
     background: #f0fdf4;
     border-color: #bbf7d0;
 }
 
-.customer-alert-error {
+.carmaker-alert-error {
     color: #991b1b;
     background: #fef2f2;
     border-color: #fecaca;
 }
 
-.customer-alert p {
+.carmaker-alert p {
     margin: 0;
 }
 
-.customer-alert p + p {
+.carmaker-alert p + p {
     margin-top: 4px;
 }
 
 @media (max-width: 768px) {
-    .customer-actions {
+    .carmaker-actions {
         gap: 4px;
     }
 
-    .customers-pagination {
+    .carmakers-pagination {
         font-size: 12px;
     }
 }
-#customersPage .form-control.customer-input-invalid {
+#carmakersPage .form-control.carmaker-input-invalid {
     border-color: #dc2626;
 }
 
-#customersPage .form-control.customer-input-invalid:focus {
+#carmakersPage .form-control.carmaker-input-invalid:focus {
     border-color: #dc2626;
     box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.10);
     outline: none;
 }
 
-.customer-field-error {
+.carmaker-field-error {
     margin: 4px 0 0;
     color: #dc2626;
     font-size: 12px;

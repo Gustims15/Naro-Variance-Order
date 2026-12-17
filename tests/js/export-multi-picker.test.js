@@ -22,7 +22,7 @@ test('scope changes preserve valid selections and remove stale CVs', () => {
     assert.deepEqual(state.ids(), [2]);
     state.setOptions([]); assert.deepEqual(state.ids(), []);
 });
-test('preferred customer selection retains the empty-means-all contract', () => {
+test('preferred carmaker selection retains the empty-means-all contract', () => {
     const state = createPickerSelection();
     state.setOptions([1, 2], [2]); assert.deepEqual(state.ids(), [2]);
     state.clear(); assert.deepEqual(state.ids(), []);

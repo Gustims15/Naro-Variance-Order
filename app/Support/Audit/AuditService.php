@@ -169,6 +169,10 @@ final class AuditService
      */
     public function activityValues(ActivityEvent $event, array $values): array
     {
+        // Historical activity records retain their original JSON keys.
+        if (! array_key_exists('CarMakerName', $values) && array_key_exists('CustomerName', $values)) {
+            $values['CarMakerName'] = $values['CustomerName'];
+        }
         $allowed = array_intersect_key($values, array_flip($event->fields()));
 
         return array_filter($allowed, static fn (mixed $value): bool => is_bool($value) || is_int($value)
@@ -184,7 +188,7 @@ final class AuditService
     {
         $labels = [
             'User' => 'Nama pengguna', 'FullName' => 'Nama lengkap', 'NikChanged' => 'NIK diperbarui',
-            'CustomerName' => 'Nama pelanggan', 'Role' => 'Peran', 'IsActive' => 'Status aktif',
+            'CarMakerName' => 'Nama CarMaker', 'Role' => 'Peran', 'IsActive' => 'Status aktif',
             'ProductNo' => 'Nomor produk', 'CvCode' => 'Kode CV', 'Input' => 'Baris input',
             'New' => 'Mapping baru', 'Changed' => 'Mapping berubah', 'Unchanged' => 'Mapping tetap',
             'Deactivated' => 'Mapping dinonaktifkan', 'Duplicates' => 'Baris duplikat',

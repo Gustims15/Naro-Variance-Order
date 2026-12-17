@@ -5,7 +5,7 @@
     $importsActive = request()->routeIs('imports.*');
     $usersActive = request()->routeIs('users.*');
     $activityActive = request()->routeIs('activity-logs.*');
-    $customersActive = request()->routeIs('customers.*');
+    $carmakersActive = request()->routeIs('carmakers.*');
     $masterCvActive = request()->routeIs('master-cv.*');
 @endphp
 
@@ -48,18 +48,18 @@
         </a>
         @endcan
 
-        @canany([Permission::ManageCustomers->value, Permission::ViewMasterCv->value])
+        @canany([Permission::ManageCarMakers->value, Permission::ViewMasterCv->value])
             <p class="sidebar-nav-label sidebar-section-label">MASTER DATA</p>
         @endcanany
 
-        @can(Permission::ManageCustomers->value)
-            <a href="{{ route('customers.index') }}"
-               class="menu-link {{ $customersActive ? 'active' : '' }}"
-               @if ($customersActive) aria-current="page" @endif>
+        @can(Permission::ManageCarMakers->value)
+            <a href="{{ route('carmakers.index') }}"
+               class="menu-link {{ $carmakersActive ? 'active' : '' }}"
+               @if ($carmakersActive) aria-current="page" @endif>
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <path d="M3 21h18M5 21V7a2 2 0 0 1 2-2h5v16m0-12h5a2 2 0 0 1 2 2v10M8 9h1m-1 4h1m-1 4h1m6-4h1m-1 4h1"/>
                 </svg>
-                Master Customer
+                Master CarMaker
             </a>
         @endcan
 

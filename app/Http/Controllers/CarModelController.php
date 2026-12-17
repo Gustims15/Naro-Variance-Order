@@ -6,7 +6,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\Permission;
 use App\Models\CarModel;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,25 +27,25 @@ class CarModelController extends Controller
                 'max:2147483647',
             ],
         ], [
-            'customer_id.integer' => 'Customer tidak valid.',
-            'customer_id.min' => 'Customer tidak valid.',
-            'customer_id.max' => 'Customer tidak valid.',
+            'customer_id.integer' => 'CarMaker tidak valid.',
+            'customer_id.min' => 'CarMaker tidak valid.',
+            'customer_id.max' => 'CarMaker tidak valid.',
         ]);
 
-        $customerId = isset($validated['customer_id'])
+        $carmakerId = isset($validated['customer_id'])
             ? (int) $validated['customer_id']
             : null;
 
-        $availableCustomers = Customer::query()->availableForReporting();
+        $availableCarMakers = CarMaker::query()->availableForReporting();
 
-        if ($customerId !== null) {
-            $customerExists = (clone $availableCustomers)
-                ->whereKey($customerId)
+        if ($carmakerId !== null) {
+            $carmakerExists = (clone $availableCarMakers)
+                ->whereKey($carmakerId)
                 ->exists();
 
-            if (! $customerExists) {
+            if (! $carmakerExists) {
                 throw ValidationException::withMessages([
-                    'customer_id' => 'Customer tidak tersedia.',
+                    'customer_id' => 'CarMaker tidak tersedia.',
                 ]);
             }
         }
@@ -53,21 +53,21 @@ class CarModelController extends Controller
         $carModels = CarModel::query()
             ->select([
                 'Id',
-                'CustomerId',
+                'CarMakerId',
                 'CarModelName',
             ])
             ->whereIn(
-                'CustomerId',
-                $availableCustomers->select('Id')
+                'CarMakerId',
+                $availableCarMakers->select('Id')
             )
             ->when(
-                $customerId !== null,
+                $carmakerId !== null,
                 fn (Builder $query) => $query
-                    ->where('CustomerId', $customerId)
+                    ->where('CarMakerId', $carmakerId)
             )
-            ->with('customer:Id,CustomerName')
+            ->with('carmaker:Id,CarMakerName')
             ->orderBy('CarModelName')
-            ->orderBy('CustomerId')
+            ->orderBy('CarMakerId')
             ->orderBy('Id')
             ->get();
 
@@ -75,8 +75,8 @@ class CarModelController extends Controller
             'data' => $carModels->map(
                 static fn (CarModel $carModel): array => [
                     'id' => (int) $carModel->Id,
-                    'customer_id' => (int) $carModel->CustomerId,
-                    'customer_name' => $carModel->customer->CustomerName,
+                    'customer_id' => (int) $carModel->CarMakerId,
+                    'customer_name' => $carModel->carmaker->CarMakerName,
                     'name' => $carModel->CarModelName,
                 ]
             )->values(),

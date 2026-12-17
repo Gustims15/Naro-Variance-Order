@@ -23,7 +23,7 @@ final class ExportScope
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
             ->where('v.IsActive', true)->where('v.IsDeleted', false)->where('b.IsDeleted', false)->where('b.Status', 'COMPLETED');
-        foreach (['customer_ids' => 'v.CustomerId', 'model_ids' => 'p.CarModelId'] as $key => $column) {
+        foreach (['customer_ids' => 'v.CarMakerId', 'model_ids' => 'p.CarModelId'] as $key => $column) {
             if (! empty($filters[$key])) {
                 $query->whereIntegerInRaw($column, $filters[$key]);
             }

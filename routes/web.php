@@ -4,7 +4,7 @@ use App\Enums\Permission;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\CarModelController;
-use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\CarMakerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExportController;
 use App\Http\Controllers\ImportController;
@@ -79,28 +79,28 @@ Route::middleware([
         Route::post('/drafts/{draft}/commit', [MasterCvController::class, 'commit'])->whereUuid('draft')->name('commit');
     });
 
-    Route::middleware('can:'.Permission::ManageCustomers->value)
-        ->prefix('customers')
-        ->name('customers.')
+    Route::middleware('can:'.Permission::ManageCarMakers->value)
+        ->prefix('car-makers')
+        ->name('carmakers.')
         ->group(function (): void {
 
-            Route::get('/', [CustomerController::class, 'index'])
+            Route::get('/', [CarMakerController::class, 'index'])
                 ->name('index');
 
-            Route::post('/', [CustomerController::class, 'store'])
+            Route::post('/', [CarMakerController::class, 'store'])
                 ->name('store');
 
-            Route::put('/{customer}', [CustomerController::class, 'update'])
-                ->whereNumber('customer')
+            Route::put('/{carmaker}', [CarMakerController::class, 'update'])
+                ->whereNumber('carmaker')
                 ->name('update');
 
-            Route::patch('/{customer}/status', [CustomerController::class, 'setStatus'])
-                ->whereNumber('customer')
+            Route::patch('/{carmaker}/status', [CarMakerController::class, 'setStatus'])
+                ->whereNumber('carmaker')
                 ->name('status');
 
-            Route::delete('/{customer}', [CustomerController::class, 'destroy'])
-                ->whereNumber('customer')
-                ->can(Permission::DeleteCustomers->value)
+            Route::delete('/{carmaker}', [CarMakerController::class, 'destroy'])
+                ->whereNumber('carmaker')
+                ->can(Permission::DeleteCarMakers->value)
                 ->name('destroy');
         });
 

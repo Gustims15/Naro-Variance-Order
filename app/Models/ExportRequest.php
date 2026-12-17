@@ -19,7 +19,7 @@ class ExportRequest extends Model
     {
         return [
             'UserId' => 'integer',
-            'CustomerId' => 'integer',
+            'CarMakerId' => 'integer',
             'FilterParameters' => 'array',
             'SourceReferences' => 'array',
             'FileSize' => 'integer',
@@ -36,9 +36,9 @@ class ExportRequest extends Model
         return $this->belongsTo(User::class, 'UserId', 'Id');
     }
 
-    /** @return BelongsTo<Customer, $this> */
-    public function customer(): BelongsTo
+    /** @return BelongsTo<CarMaker, $this> */
+    public function carmaker(): BelongsTo
     {
-        return $this->belongsTo(Customer::class, 'CustomerId', 'Id');
+        return $this->belongsTo(CarMaker::class, 'CarMakerId', 'Id');
     }
 }

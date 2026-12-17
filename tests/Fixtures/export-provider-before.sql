@@ -3,7 +3,7 @@ WITH Manifest AS (
         SnapshotVersionId int, CvVersionId int, VarianceRunId int, PreviousVersionId int,
         SnapshotDate date, ActualUntilDate date, AlgorithmVersion varchar(30), IsOutput bit
     ) m
-    JOIN dbo.SnapshotVersions v ON v.Id = m.SnapshotVersionId AND v.CustomerId = ?
+    JOIN dbo.SnapshotVersions v ON v.Id = m.SnapshotVersionId AND v.CarMakerId = ?
     JOIN dbo.VarianceRuns run ON run.Id = m.VarianceRunId
         AND run.LatestVersionId = m.SnapshotVersionId
         AND run.PreviousVersionId IS NOT DISTINCT FROM m.PreviousVersionId

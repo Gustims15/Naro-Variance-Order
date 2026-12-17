@@ -32,39 +32,28 @@ final class ExcelReportPerformanceTest extends TestCase
     {
         $generator = new ExcelReportGenerator(new ExportDataProvider);
         $book = new Spreadsheet;
-        $model = ['name' => 'Model', 'rows' => 10000, 'columns' => [
-            'first' => ['2026-10-08', '2026-10-10', '0001', 0],
-            'second' => ['2026-10-15', null, '0002', 0],
+        $model = ['name' => 'Model', 'title' => 'Model', 'rows' => 10000, 'columns' => [
+            'first' => ['etd' => '2026-10-10'],
+            'second' => ['etd' => '2026-10-17'],
         ]];
-        [$sheet] = (new ReflectionMethod($generator, 'sheet'))->invoke($generator, $book, 1, $model, ['name' => 'Customer'], 'Rekap');
+        [$sheet] = (new ReflectionMethod($generator, 'sheet'))->invoke($generator, $book, 1, $model);
         self::assertLessThan(100, count($sheet->getCellCollection()->getCoordinates()));
-        self::assertSame('dd/mm/yyyy', $sheet->getStyle('H3')->getNumberFormat()->getFormatCode());
-        self::assertSame('0001', $sheet->getCell('H4')->getValue());
-        self::assertSame('FCE4D6', $sheet->getStyle('H5')->getFill()->getStartColor()->getRGB());
+        self::assertSame('m/d', $sheet->getStyle('H5')->getNumberFormat()->getFormatCode());
+        self::assertSame('F8CBAD', $sheet->getStyle('H5')->getFill()->getStartColor()->getRGB());
         self::assertSame('H6', $sheet->getFreezePane());
-        $sheet->getCell('F6');
-        self::assertTrue($sheet->getStyle('F6')->getAlignment()->getWrapText());
-        self::assertFalse($sheet->getStyle('F5')->getAlignment()->getWrapText());
         $book->disconnectWorksheets();
     }
 
-    public function test_actual_summary_keeps_the_first_actual_and_null_review_values(): void
+    public function test_unavailable_comparison_is_text_and_right_aligned(): void
     {
         $generator = new ExcelReportGenerator(new ExportDataProvider);
-        $method = new ReflectionMethod($generator, 'summarize');
-        $summary = [];
-        $row = ['SrIssueDate' => '2026-10-08', '_column' => 'forecast', 'ActualSnapshotVersionId' => 2,
-            'ActualVarianceDetailId' => 10, 'ActualEtdPort' => '2026-10-10', 'ActualSrNumber' => '0001',
-            'ActualClassification' => 'NEW_ORDER', 'VarianceQty' => '10.000', 'ActualForecastQty' => '.000', 'ActualQty' => '10.000'];
-        $method->invokeArgs($generator, [&$summary, $row]);
-        self::assertSame('UNPLANNED', $summary['2026-10-08']['percent']);
-        $row['VarianceQty'] = '99.000';
-        $method->invokeArgs($generator, [&$summary, $row]);
-        self::assertSame('10.000', $summary['2026-10-08']['delta']);
-        $row['SrIssueDate'] = '2026-10-15';
-        $row['ActualClassification'] = 'NEEDS_REVIEW';
-        $method->invokeArgs($generator, [&$summary, $row]);
-        self::assertNull($summary['2026-10-15']['delta']);
-        self::assertNull($summary['2026-10-15']['percent']);
+        $book = new Spreadsheet;
+        $sheet = $book->getActiveSheet();
+        $method = new ReflectionMethod($generator, 'writeComparisonValue');
+        $method->invoke($generator, $sheet, 'H6', 'N/A', true);
+        self::assertSame('N/A', $sheet->getCell('H6')->getValue());
+        self::assertSame(DataType::TYPE_STRING, $sheet->getCell('H6')->getDataType());
+        self::assertSame('right', $sheet->getStyle('H6')->getAlignment()->getHorizontal());
+        $book->disconnectWorksheets();
     }
 }

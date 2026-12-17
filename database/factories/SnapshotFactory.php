@@ -2,7 +2,7 @@
 
 namespace Database\Factories;
 
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\Snapshot;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -13,7 +13,7 @@ class SnapshotFactory extends Factory
     public function definition(): array
     {
         return [
-            'CustomerId' => Customer::factory(),
+            'CarMakerId' => CarMaker::factory(),
             'SnapshotDate' => '2026-01-01',
             'RegisterUser' => 'bf-fixture',
         ];

@@ -1,4 +1,4 @@
-<nav class="customers-pagination" aria-label="{{ $label }}">
+<nav class="carmakers-pagination" aria-label="{{ $label }}">
     <p role="status">
         @if ($paginator->isNotEmpty())
             Menampilkan {{ number_format($paginator->firstItem(), 0, ',', '.') }}–{{ number_format($paginator->lastItem(), 0, ',', '.') }} dari {{ number_format($paginator->total(), 0, ',', '.') }} data
@@ -6,7 +6,7 @@
             Menampilkan 0 dari {{ number_format($paginator->total(), 0, ',', '.') }} data
         @endif
     </p>
-    <div class="customer-actions">
+    <div class="carmaker-actions">
         @if ($paginator->previousPageUrl())
             <a href="{{ $paginator->previousPageUrl() }}" class="btn btn-secondary" rel="prev">Sebelumnya</a>
         @else

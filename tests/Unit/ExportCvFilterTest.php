@@ -31,9 +31,9 @@ final class ExportCvFilterTest extends TestCase
             'end_date' => '2026-01-31', 'mode' => 'cv', 'cv_ids' => [9, '2']], $extra);
     }
 
-    public function test_multiple_ids_are_normalized_for_stable_idempotency(): void
+    public function test_multiple_ids_keep_cv_selection_order(): void
     {
-        self::assertSame([2, 9], ExportFilter::fromArray($this->input())->values['cv_ids']);
+        self::assertSame([9, 2], ExportFilter::fromArray($this->input())->values['cv_ids']);
     }
 
     public static function invalidSelections(): array
@@ -66,7 +66,7 @@ final class ExportCvFilterTest extends TestCase
     {
         DB::swap(new SqlServerConnection(static fn () => throw new LogicException('Database access forbidden')));
         $sql = ExportScope::identities(ExportFilter::fromArray($this->input())->values)->toSql();
-        self::assertStringContainsString('[mapping].[CvId] in (2, 9)', $sql);
+        self::assertStringContainsString('[mapping].[CvId] in (9, 2)', $sql);
         self::assertStringContainsString('[bound].[Id] = [v].[CvVersionId]', $sql);
         self::assertStringContainsString('[opened].[VersionNumber] <= [bound].[VersionNumber]', $sql);
         self::assertStringContainsString('[closed].[VersionNumber] > [bound].[VersionNumber]', $sql);
@@ -77,7 +77,20 @@ final class ExportCvFilterTest extends TestCase
         $sql = (new ReflectionMethod(ExportDataProvider::class, 'sql'))->invoke(new ExportDataProvider);
         self::assertStringContainsString('bound.Id = i.CvVersionId', $sql);
         self::assertStringContainsString('EXISTS (SELECT 1 FROM #ExportCvs selectedCv', $sql);
-        self::assertStringNotContainsString('JOIN #ExportCvs', $sql);
+        self::assertSame(
+                1,
+                preg_match_all('/\bJOIN\s+#ExportCvs\b/i', $sql)
+            );
+
+            self::assertStringContainsString(
+                'LEFT JOIN #ExportCvs selectedCv ON @mode =',
+                $sql
+            );
+
+            self::assertStringContainsString(
+                'CREATE UNIQUE CLUSTERED INDEX IX_ExportCvs ON #ExportCvs(Id)',
+                $sql
+        );
         self::assertStringContainsString('INTO #ExportActual', $sql);
         self::assertStringNotContainsString('CursorPosition', $sql);
     }

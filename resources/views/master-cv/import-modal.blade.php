@@ -6,7 +6,7 @@
     <form method="post" action="{{ route('master-cv.upload') }}" enctype="multipart/form-data" data-cv-fetch="upload">
         @csrf
         <div class="modal-body">
-            <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
+            <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
             <div class="field">
                 <label for="cvExcelFile">Pilih file Excel</label>
                 <input type="file" class="form-control" id="cvExcelFile" name="file" accept=".xlsx,.xls"

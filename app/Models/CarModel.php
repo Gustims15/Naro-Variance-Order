@@ -21,14 +21,14 @@ class CarModel extends Model
     protected function casts(): array
     {
         return [
-            'CustomerId' => 'integer',
+            'CarMakerId' => 'integer',
         ];
     }
 
-    /** @return BelongsTo<Customer, $this> */
-    public function customer(): BelongsTo
+    /** @return BelongsTo<CarMaker, $this> */
+    public function carmaker(): BelongsTo
     {
-        return $this->belongsTo(Customer::class, 'CustomerId', 'Id');
+        return $this->belongsTo(CarMaker::class, 'CarMakerId', 'Id');
     }
 
     /** @return HasMany<SnapshotWorksheet, $this> */

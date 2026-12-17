@@ -1,7 +1,7 @@
     <section class="card" aria-labelledby="masterCvTitle">
         <header class="card-heading users-toolbar">
-            <h2 class="customers-title" id="masterCvTitle">Daftar CV</h2>
-            <div class="customer-actions">
+            <h2 class="carmakers-title" id="masterCvTitle">Daftar CV</h2>
+            <div class="carmaker-actions">
                 @if ($canImport)
                     <button type="button" class="btn btn-secondary" data-cv-open-import>Import Excel</button>
                 @endif
@@ -50,7 +50,7 @@
                                     <td>{{ $mappings->firstItem() + $loop->index }}</td>
                                     <td>{{ $mapping->ProductNo }}</td>
                                     <td>{{ $mapping->masterCv->CvCode }}</td>
-                                    <td><span class="customer-status" data-status="{{ $active ? 'active' : 'inactive' }}">{{ $active ? 'Aktif' : 'Nonaktif' }}</span></td>
+                                    <td><span class="carmaker-status" data-status="{{ $active ? 'active' : 'inactive' }}">{{ $active ? 'Aktif' : 'Nonaktif' }}</span></td>
                                     <td>{{ ($mapping->UpdateDate ?? $mapping->RegisterDate)->setTimezone(config('app.timezone'))->format('d/m/Y H:i') }}</td>
                                     @if ($canManage)
                                         <td data-cv-mapping="{{ $mapping->Id }}" data-cv-product="{{ $mapping->ProductNo }}" data-cv-code="{{ $mapping->masterCv->CvCode }}">

@@ -8,14 +8,14 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Customer extends Model
+class CarMaker extends Model
 {
     use HasBusinessColumns;
     use HasFactory;
 
-    protected $table = 'dbo.Customers';
+    protected $table = 'dbo.CarMakers';
 
-    protected $fillable = ['CustomerName'];
+    protected $fillable = ['CarMakerName'];
 
     /** @return array<string, string> */
     protected function casts(): array
@@ -26,17 +26,17 @@ class Customer extends Model
         ];
     }
 
-    /** @param Builder<Customer> $query */
+    /** @param Builder<CarMaker> $query */
     public function scopeNotDeleted(Builder $query): void
     {
         $query->where('IsDeleted', false);
     }
 
-    /** @param Builder<Customer> $query */
+    /** @param Builder<CarMaker> $query */
     public function scopeAvailableForReporting(Builder $query): void
     {
-        $query->where(function (Builder $customers): void {
-            $customers->where('IsActive', true)->orWhereHas(
+        $query->where(function (Builder $carmakers): void {
+            $carmakers->where('IsActive', true)->orWhereHas(
                 'snapshots.versions',
                 static fn (Builder $versions): Builder => $versions->where('IsDeleted', false),
             );
@@ -46,24 +46,24 @@ class Customer extends Model
     /** @return HasMany<CarModel, $this> */
     public function carModels(): HasMany
     {
-        return $this->hasMany(CarModel::class, 'CustomerId', 'Id');
+        return $this->hasMany(CarModel::class, 'CarMakerId', 'Id');
     }
 
     /** @return HasMany<ImportBatch, $this> */
     public function importBatches(): HasMany
     {
-        return $this->hasMany(ImportBatch::class, 'CustomerId', 'Id');
+        return $this->hasMany(ImportBatch::class, 'CarMakerId', 'Id');
     }
 
     /** @return HasMany<Snapshot, $this> */
     public function snapshots(): HasMany
     {
-        return $this->hasMany(Snapshot::class, 'CustomerId', 'Id');
+        return $this->hasMany(Snapshot::class, 'CarMakerId', 'Id');
     }
 
     /** @return HasMany<ExportRequest, $this> */
     public function exportRequests(): HasMany
     {
-        return $this->hasMany(ExportRequest::class, 'CustomerId', 'Id');
+        return $this->hasMany(ExportRequest::class, 'CarMakerId', 'Id');
     }
 }

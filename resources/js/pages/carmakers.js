@@ -1,17 +1,17 @@
-export function initCustomersPage() {
-    const page = document.getElementById('customersPage');
+export function initCarMakersPage() {
+    const page = document.getElementById('carmakersPage');
     if (!page) return;
 
-    const formModal = page.querySelector('#customerFormModal');
+    const formModal = page.querySelector('#carmakerFormModal');
     const form = formModal.querySelector('form');
     const title = formModal.querySelector('h2');
     const { name, status, _method: method } = form.elements;
-    const confirmModal = page.querySelector('#customerConfirmModal');
+    const confirmModal = page.querySelector('#carmakerConfirmModal');
     const confirmForm = confirmModal.querySelector('form');
     const confirmSubmit = confirmForm.querySelector('button[type="submit"]');
 
     function clearError(input) {
-        input.classList.remove('customer-input-invalid');
+        input.classList.remove('carmaker-input-invalid');
         input.setAttribute('aria-invalid', 'false');
         document.getElementById(input.getAttribute('aria-describedby')).hidden = true;
     }
@@ -20,24 +20,24 @@ export function initCustomersPage() {
     status.addEventListener('change', () => clearError(status));
 
     function configureForm(updateUrl) {
-        title.textContent = updateUrl ? 'Edit Customer' : 'Tambah Customer';
+        title.textContent = updateUrl ? 'Edit CarMaker' : 'Tambah CarMaker';
         form.action = updateUrl || form.dataset.storeUrl;
         method.disabled = !updateUrl;
     }
 
-    page.querySelectorAll('[data-open-modal="customerFormModal"]').forEach(button => {
+    page.querySelectorAll('[data-open-modal="carmakerFormModal"]').forEach(button => {
         button.addEventListener('click', () => {
             configureForm(button.dataset.updateUrl);
-            name.value = button.dataset.customerName ?? '';
-            status.value = button.dataset.customerStatus ?? 'active';
+            name.value = button.dataset.carmakerName ?? '';
+            status.value = button.dataset.carmakerStatus ?? 'active';
             clearError(name);
             clearError(status);
         }, { capture: true });
     });
 
-    page.querySelectorAll('[data-open-modal="customerConfirmModal"]').forEach(button => {
+    page.querySelectorAll('[data-open-modal="carmakerConfirmModal"]').forEach(button => {
         button.addEventListener('click', () => {
-            const { confirmUrl, nextStatus, customerName } = button.dataset;
+            const { confirmUrl, nextStatus, carmakerName } = button.dataset;
             const deleting = nextStatus === undefined;
             const verb = deleting ? 'menghapus' : (nextStatus === 'active' ? 'mengaktifkan' : 'menonaktifkan');
 
@@ -45,9 +45,9 @@ export function initCustomersPage() {
             confirmForm.elements._method.value = deleting ? 'DELETE' : 'PATCH';
             confirmForm.elements.status.disabled = deleting;
             confirmForm.elements.status.value = nextStatus ?? '';
-            confirmModal.querySelector('h2').textContent = deleting ? 'Hapus Customer' : 'Ubah Status Customer';
-            confirmModal.querySelector('#customerConfirmMessage').textContent =
-                `Apakah Anda yakin ingin ${verb} Customer "${customerName}"?`;
+            confirmModal.querySelector('h2').textContent = deleting ? 'Hapus CarMaker' : 'Ubah Status CarMaker';
+            confirmModal.querySelector('#carmakerConfirmMessage').textContent =
+                `Apakah Anda yakin ingin ${verb} CarMaker "${carmakerName}"?`;
             confirmSubmit.textContent = deleting ? 'Hapus' : 'Konfirmasi';
             confirmSubmit.classList.toggle('btn-danger', deleting);
             confirmSubmit.classList.toggle('btn-primary', !deleting);

@@ -15,7 +15,7 @@
         </div>
     </div>
     @if ($event !== null)
-        <span class="customer-status" data-status="{{ $event->failed() ? 'failed' : 'completed' }}">
+        <span class="carmaker-status" data-status="{{ $event->failed() ? 'failed' : 'completed' }}">
             {{ $event->failed() ? 'Gagal' : 'Berhasil' }}
         </span>
     @endif

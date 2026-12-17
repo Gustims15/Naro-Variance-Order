@@ -29,7 +29,7 @@ final class VarianceController extends Controller
         Gate::forUser($actor)->authorize(Permission::ProcessVariance->value);
         DB::transaction(function () use ($actor, $snapshot, $scheduling, $audit): void {
             $record = Snapshot::query()->findOrFail($snapshot);
-            VarianceLock::acquire($record->CustomerId);
+            VarianceLock::acquire($record->CarMakerId);
             $audit->runWithContext(new AuditContext($actor->User), fn () => $scheduling->changed($record->Id, $actor));
         }, 3);
 

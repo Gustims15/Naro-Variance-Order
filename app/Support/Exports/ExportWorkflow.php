@@ -173,7 +173,7 @@ final class ExportWorkflow
         $total = $requests->count();
         $active = $requests->first(fn ($r) => $r->Status === 'PROCESSING');
         $stage = $active === null ? 0 : max(0, min(3, (int) $active->ProgressStage));
-        // Four milestones per customer plus one batch publication milestone.
+        // Four milestones per carmaker plus one batch publication milestone.
         $progress = $ready ? 100 : intdiv(100 * ($completed * 4 + $stage), $total * 4 + 1);
         $phase = match (true) {
             $expired => 'expired',

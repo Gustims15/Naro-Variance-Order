@@ -2,7 +2,7 @@
 
 namespace App\Support\Dashboard;
 
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\User;
 use App\Support\Monthly\MonthlyDecimal;
 use App\Support\Monthly\MonthlyReportDataProvider;
@@ -16,17 +16,17 @@ use Illuminate\Support\Facades\DB;
 
 final class DashboardRead
 {
-    private function versions(?int $customer, ?int $model): Builder
+    private function versions(?int $carmaker, ?int $model): Builder
     {
         $query = DB::table('dbo.SnapshotVersions as v')
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
             ->where('v.IsActive', true)->where('v.IsDeleted', false)
             ->where('b.IsDeleted', false)->where('b.Status', 'COMPLETED')
-            ->whereIn('v.CustomerId', Customer::query()->availableForReporting()->select('Id'));
+            ->whereIn('v.CarMakerId', CarMaker::query()->availableForReporting()->select('Id'));
 
-        if ($customer !== null) {
-            $query->where('v.CustomerId', $customer);
+        if ($carmaker !== null) {
+            $query->where('v.CarMakerId', $carmaker);
         }
         if ($model !== null) {
             $query->whereExists(function (Builder $worksheets) use ($model): void {
@@ -38,24 +38,24 @@ final class DashboardRead
         return $query;
     }
 
-    public function periods(?int $customer, ?int $model): array
+    public function periods(?int $carmaker, ?int $model): array
     {
-        return $this->versions($customer, $model)
+        return $this->versions($carmaker, $model)
             ->distinct()->orderByDesc('s.SnapshotDate')->pluck('s.SnapshotDate')
             ->map(static fn ($date): string => CarbonImmutable::parse($date)->startOfWeek(CarbonImmutable::MONDAY)->toDateString())
             ->unique()->values()->all();
     }
 
-    public function summary(?int $customer, ?int $model, ?string $week): array
+    public function summary(?int $carmaker, ?int $model, ?string $week): array
     {
-        return $this->readSummary($customer, $model, $week);
+        return $this->readSummary($carmaker, $model, $week);
     }
 
     // Legacy single-snapshot audit keeps its original horizon.
     // Weekly dashboard passes an explicit inclusive SR and snapshot date range.
-    private function readSummary(?int $customer, ?int $model, ?string $week, ?array $scope = null): array
+    private function readSummary(?int $carmaker, ?int $model, ?string $week, ?array $scope = null): array
     {
-        $periods = $this->periods($customer, $model);
+        $periods = $this->periods($carmaker, $model);
         $week ??= $periods[0] ?? null;
         $empty = [
             'periods' => $periods, 'week' => $week,
@@ -73,26 +73,26 @@ final class DashboardRead
         $start = $scope[0] ?? $week;
         $end = $scope !== null ? CarbonImmutable::parse($scope[1])->addDay()->toDateString()
             : CarbonImmutable::parse($week)->addWeek()->toDateString();
-        $range = $this->versions($customer, $model)
+        $range = $this->versions($carmaker, $model)
             ->where('s.SnapshotDate', '>=', $start)
             ->where('s.SnapshotDate', '<', $end);
-        $customerIds = (clone $range)->distinct()->orderBy('v.CustomerId')->pluck('v.CustomerId')
+        $carmakerIds = (clone $range)->distinct()->orderBy('v.CarMakerId')->pluck('v.CarMakerId')
             ->map(static fn ($id): int => (int) $id)->all();
 
-        if ($customerIds === []) {
+        if ($carmakerIds === []) {
             return $empty;
         }
 
-        return DB::transaction(function () use ($range, $customerIds, $model, $empty, $scope): array {
-            foreach ($customerIds as $id) {
+        return DB::transaction(function () use ($range, $carmakerIds, $model, $empty, $scope): array {
+            foreach ($carmakerIds as $id) {
                 VarianceLock::acquire($id);
             }
 
-            $versions = (clone $range)->whereIntegerInRaw('v.CustomerId', $customerIds)
-                ->join('dbo.Customers as c', 'c.Id', '=', 'v.CustomerId')
+            $versions = (clone $range)->whereIntegerInRaw('v.CarMakerId', $carmakerIds)
+                ->join('dbo.CarMakers as c', 'c.Id', '=', 'v.CarMakerId')
                 ->orderByDesc('s.SnapshotDate')->orderByDesc('v.Id')
-                ->get(['v.Id', 'v.CustomerId', 'v.ActualUntilDate', 's.SnapshotDate', 'c.CustomerName'])
-                ->unique('CustomerId')->values();
+                ->get(['v.Id', 'v.CarMakerId', 'v.ActualUntilDate', 's.SnapshotDate', 'c.CarMakerName'])
+                ->unique('CarMakerId')->values();
             if ($versions->isEmpty()) {
                 return $empty;
             }
@@ -102,7 +102,7 @@ final class DashboardRead
             $total = $qty->first(static fn ($row): bool => (int) $row->IsTotal === 1);
             $models = $qty->filter(static fn ($row): bool => (int) $row->IsTotal === 0)
                 ->map(static fn ($row): array => [
-                    'name' => $row->CustomerName.' / '.$row->ModelName, 'products' => (int) $row->Products,
+                    'name' => $row->CarMakerName.' / '.$row->ModelName, 'products' => (int) $row->Products,
                     'qty' => $row->Qty === null ? null : (string) $row->Qty,
                     'share' => null,
                 ])->values()->all();
@@ -133,7 +133,7 @@ final class DashboardRead
                 $run = $runsByVersion->get($version->Id);
 
                 return [
-                    'customer' => $version->CustomerName,
+                    'carmaker' => $version->CarMakerName,
                     'current' => substr((string) $version->SnapshotDate, 0, 10),
                     'previous' => $run?->PreviousDate === null ? null : substr((string) $run->PreviousDate, 0, 10),
                     'ready' => $run !== null,
@@ -188,9 +188,9 @@ final class DashboardRead
         }, 3);
     }
 
-    public function months(?int $customer, ?int $model): array
+    public function months(?int $carmaker, ?int $model): array
     {
-        $query = $this->versions($customer, $model)
+        $query = $this->versions($carmaker, $model)
             ->join('dbo.SnapshotWorksheets as mw', 'mw.SnapshotVersionId', '=', 'v.Id')
             ->join('dbo.SnapshotPeriods as mp', 'mp.SnapshotWorksheetId', '=', 'mw.Id')
             ->whereBetween('mp.TimeChartMonth', [1, 12])->whereBetween('mp.TimeChartYear', [1900, 9999]);
@@ -203,16 +203,16 @@ final class DashboardRead
             ->map(static fn ($row): string => sprintf('%04d-%02d', $row->TimeChartYear, $row->TimeChartMonth))->all();
     }
 
-    public function weekly(?int $customer, ?int $model, ?string $start, ?string $end): array
+    public function weekly(?int $carmaker, ?int $model, ?string $start, ?string $end): array
     {
-        $customerIds = $this->versions($customer, $model)->distinct()->orderBy('v.CustomerId')
-            ->pluck('v.CustomerId')->map(static fn ($id): int => (int) $id)->all();
+        $carmakerIds = $this->versions($carmaker, $model)->distinct()->orderBy('v.CarMakerId')
+            ->pluck('v.CarMakerId')->map(static fn ($id): int => (int) $id)->all();
 
-        return DB::transaction(function () use ($customerIds, $customer, $model, $start, $end): array {
-            foreach ($customerIds as $id) {
+        return DB::transaction(function () use ($carmakerIds, $carmaker, $model, $start, $end): array {
+            foreach ($carmakerIds as $id) {
                 VarianceLock::acquire($id);
             }
-            $weeks = $this->periods($customer, $model);
+            $weeks = $this->periods($carmaker, $model);
             if ($start === null && $weeks !== []) {
                 $last = $weeks[0];
                 $start = max(end($weeks), CarbonImmutable::parse($last)->subWeeks(3)->toDateString());
@@ -223,9 +223,9 @@ final class DashboardRead
             $history = $variance = $ids = [];
             $latest = null;
             if ($start !== null && $selected !== []) {
-                // One latest active snapshot per customer within the selected range.
+                // One latest active snapshot per carmaker within the selected range.
                 // Do not add the totals of repeated snapshot versions.
-                $latest = $this->readSummary($customer, $model, end($selected), [$start, $end]);
+                $latest = $this->readSummary($carmaker, $model, end($selected), [$start, $end]);
             }
             if ($start !== null) {
                 for ($date = CarbonImmutable::parse($start); $date->toDateString() <= $end; $date = $date->addWeek()) {
@@ -233,7 +233,7 @@ final class DashboardRead
                     $weekEnd = min($end, $date->addDays(6)->toDateString());
                     $row = ! in_array($week, $selected, true) ? null
                         : ($week === $start && $weekEnd === $end ? $latest
-                            : $this->readSummary($customer, $model, $week, [$week, $weekEnd]));
+                            : $this->readSummary($carmaker, $model, $week, [$week, $weekEnd]));
                     $history[] = ['date' => $week, 'week' => true, 'qty' => $row['total_qty'] ?? null, 'snapshots' => $row['snapshot_count'] ?? 0];
                     $variance[] = ['date' => $week, 'week' => true, 'variance' => $row['net_variance'] ?? null,
                         'rate' => $row['variance_rate'] ?? null];
@@ -256,9 +256,9 @@ final class DashboardRead
         }, 3);
     }
 
-    public function monthly(User $actor, ?int $customer, ?int $model, string $month): array
+    public function monthly(User $actor, ?int $carmaker, ?int $model, string $month): array
     {
-        $customers = $this->versions($customer, $model)->distinct()->pluck('v.CustomerId')
+        $carmakers = $this->versions($carmaker, $model)->distinct()->pluck('v.CarMakerId')
             ->map(static fn ($id): int => (int) $id)->all();
 
         $empty = ['mode' => 'monthly', 'month' => $month, 'snapshot_count' => 0, 'ready_count' => 0,
@@ -266,16 +266,16 @@ final class DashboardRead
             'distribution' => [], 'order_trend' => [], 'order_variance' => [], 'actual_forecast' => [],
             'qty_basis' => 'unavailable', 'comparable_qty' => null, 'comparable_qty_products' => 0,
             'comparison_sources' => [], 'excluded_results' => 0, 'unavailable_qty_products' => 0];
-        if ($customers === [] || ! in_array($month, $this->months($customer, $model), true)) {
+        if ($carmakers === [] || ! in_array($month, $this->months($carmaker, $model), true)) {
             return $empty;
         }
 
-        return DB::transaction(function () use ($actor, $customers, $model, $month, $empty): array {
-            sort($customers);
-            foreach ($customers as $id) {
+        return DB::transaction(function () use ($actor, $carmakers, $model, $month, $empty): array {
+            sort($carmakers);
+            foreach ($carmakers as $id) {
                 VarianceLock::acquire($id);
             }
-            $report = app(MonthlyReportDataProvider::class)->aggregateDashboard($actor, $customers, $model, $month);
+            $report = app(MonthlyReportDataProvider::class)->aggregateDashboard($actor, $carmakers, $model, $month);
             $summaries = $report['monthly_summary'];
             $endpoints = $comparable = $distribution = $dates = [];
             $products = $ready = 0;
@@ -428,9 +428,9 @@ final class DashboardRead
         } else {
             $query->whereBetween('ap.SrIssueDate', [$start, $end]);
         }
-        $rows = $query->select('v.CustomerId', 'w.CarModelId', 'v.Id', 's.SnapshotDate', 'ap.SrIssueDate')
+        $rows = $query->select('v.CarMakerId', 'w.CarModelId', 'v.Id', 's.SnapshotDate', 'ap.SrIssueDate')
             ->selectRaw('SUM(actual.OriginalQty) AS ActualQty, SUM(forecast.OriginalQty) AS ForecastQty, COUNT_BIG(*) AS Compared')
-            ->groupBy('v.CustomerId', 'w.CarModelId', 'v.Id', 's.SnapshotDate', 'ap.SrIssueDate')
+            ->groupBy('v.CarMakerId', 'w.CarModelId', 'v.Id', 's.SnapshotDate', 'ap.SrIssueDate')
             ->orderBy('s.SnapshotDate')->orderBy('v.Id')->get();
         $dates = DB::table('dbo.SnapshotPeriods as p')
             ->join('dbo.SnapshotWorksheets as w', 'w.Id', '=', 'p.SnapshotWorksheetId')
@@ -452,7 +452,7 @@ final class DashboardRead
         }
         foreach ($rows as $row) {
             $date = substr((string) $row->SrIssueDate, 0, 10);
-            $key = $row->CustomerId.':'.$row->CarModelId.':'.$date;
+            $key = $row->CarMakerId.':'.$row->CarModelId.':'.$date;
             if (isset($seen[$key])) {
                 continue;
             }
@@ -480,7 +480,7 @@ final class DashboardRead
     }
 
     /**
-     * Read at most one actual and one forecast observation per customer/model/SR date.
+     * Read at most one actual and one forecast observation per carmaker/model/SR date.
      * Actual: first available actual snapshot. Forecast: last available forecast snapshot.
      * No sums across snapshot versions; ambiguous or missing product quantities are omitted.
      */
@@ -514,7 +514,7 @@ final class DashboardRead
         $candidates = [];
         foreach ($periods->orderBy('s.SnapshotDate')->orderBy('v.Id')->get([
             'p.Id', 'p.SnapshotWorksheetId', 'p.SrIssueDate', 'w.CarModelId',
-            'v.Id as VersionId', 'v.CustomerId', 'v.ActualUntilDate',
+            'v.Id as VersionId', 'v.CarMakerId', 'v.ActualUntilDate',
         ]) as $period) {
             $worksheetId = (int) $period->SnapshotWorksheetId;
             if (! isset($products[$worksheetId])) {
@@ -522,7 +522,7 @@ final class DashboardRead
             }
             $date = substr((string) $period->SrIssueDate, 0, 10);
             $field = $date <= substr((string) $period->ActualUntilDate, 0, 10) ? 'actual' : 'forecast';
-            $key = $period->CustomerId.':'.$period->CarModelId.':'.$date;
+            $key = $period->CarMakerId.':'.$period->CarModelId.':'.$date;
             $versionId = (int) $period->VersionId;
             $candidates[$key][$versionId] ??= ['date' => $date, 'field' => $field, 'periods' => []];
             $candidates[$key][$versionId]['periods'][$worksheetId][] = (int) $period->Id;
@@ -592,9 +592,9 @@ final class DashboardRead
             ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'w.SnapshotVersionId')
             ->whereIntegerInRaw('w.SnapshotVersionId', $versionIds)
             ->whereNull('p.DuplicateOfProductId')
-            ->select('v.CustomerId', 'w.CarModelId')
+            ->select('v.CarMakerId', 'w.CarModelId')
             ->selectRaw('MIN(p.Id) AS ProductId, COUNT_BIG(*) AS Copies')
-            ->groupBy('w.SnapshotVersionId', 'v.CustomerId', 'w.CarModelId')
+            ->groupBy('w.SnapshotVersionId', 'v.CarMakerId', 'w.CarModelId')
             ->groupByRaw('p.ProductNo COLLATE Latin1_General_100_BIN2_UTF8');
 
         if ($model !== null) {
@@ -628,20 +628,20 @@ final class DashboardRead
                 ->groupBy('coverage.ExpectedPeriods');
             $coverage = 'COUNT_BIG(d.Id) = coverage.ExpectedPeriods';
         }
-        $perProduct->select('p.CustomerId', 'p.CarModelId', 'p.ProductId')
+        $perProduct->select('p.CarMakerId', 'p.CarModelId', 'p.ProductId')
             ->selectRaw('CASE WHEN p.Copies = 1 AND '.$coverage.'
                 AND COUNT_BIG(d.Id) = COUNT_BIG(d.OriginalQty)
                 THEN SUM(d.OriginalQty) END AS Qty')
-            ->groupBy('p.CustomerId', 'p.CarModelId', 'p.ProductId', 'p.Copies');
+            ->groupBy('p.CarMakerId', 'p.CarModelId', 'p.ProductId', 'p.Copies');
 
         return DB::query()->fromSub($perProduct, 'p')
             ->join('dbo.CarModels as m', 'm.Id', '=', 'p.CarModelId')
-            ->join('dbo.Customers as c', 'c.Id', '=', 'p.CustomerId')
-            ->selectRaw('c.CustomerName, m.Id AS ModelId, m.CarModelName AS ModelName, GROUPING(m.Id) AS IsTotal,
+            ->join('dbo.CarMakers as c', 'c.Id', '=', 'p.CarMakerId')
+            ->selectRaw('c.CarMakerName, m.Id AS ModelId, m.CarModelName AS ModelName, GROUPING(m.Id) AS IsTotal,
                 COUNT_BIG(*) AS Products, COUNT_BIG(*) - COUNT_BIG(p.Qty) AS Unavailable,
                 CASE WHEN COUNT_BIG(*) = COUNT_BIG(p.Qty) THEN SUM(p.Qty) END AS Qty')
-            ->groupByRaw('GROUPING SETS ((c.Id, c.CustomerName, m.Id, m.CarModelName), ())')
-            ->orderBy('c.CustomerName')->orderBy('m.CarModelName')->get();
+            ->groupByRaw('GROUPING SETS ((c.Id, c.CarMakerName, m.Id, m.CarModelName), ())')
+            ->orderBy('c.CarMakerName')->orderBy('m.CarModelName')->get();
     }
 
     private function results(array $runIds, ?int $model): Builder

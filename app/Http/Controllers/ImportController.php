@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\Permission;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\ImportBatch;
 use App\Models\SnapshotPeriod;
 use App\Models\SnapshotWorksheet;
@@ -42,28 +42,28 @@ class ImportController extends Controller
             ->all();
         $historyQueryParams = $filterParams + (isset($filters['page']) ? ['page' => (int) $filters['page']] : []);
 
-        $exportCustomers = Customer::query()->select(['Id', 'CustomerName', 'IsActive'])->availableForReporting()
-            ->orderBy('CustomerName')->orderBy('Id')->get();
-        $customers = $exportCustomers->where('IsActive', true)->values();
-        $historyCustomers = collect();
+        $exportCarMakers = CarMaker::query()->select(['Id', 'CarMakerName', 'IsActive'])->availableForReporting()
+            ->orderBy('CarMakerName')->orderBy('Id')->get();
+        $carmakers = $exportCarMakers->where('IsActive', true)->values();
+        $historyCarMakers = collect();
         $history = null;
         if (Gate::allows(Permission::ViewImportHistory->value)) {
             $historyQuery = ImportBatch::query()
                 ->visibleInHistory()
                 ->where('UserId', $request->user()->Id);
-            $historyCustomers = Customer::query()
-                ->select(['Id', 'CustomerName', 'IsActive'])
+            $historyCarMakers = CarMaker::query()
+                ->select(['Id', 'CarMakerName', 'IsActive'])
                 ->where(fn (Builder $query): Builder => $query
                     ->where('IsActive', true)
-                    ->orWhereIn('Id', (clone $historyQuery)->whereNotNull('CustomerId')->select('CustomerId')))
-                ->orderBy('CustomerName')->orderBy('Id')->get();
+                    ->orWhereIn('Id', (clone $historyQuery)->whereNotNull('CarMakerId')->select('CarMakerId')))
+                ->orderBy('CarMakerName')->orderBy('Id')->get();
 
             if (isset($filterParams['search'])) {
                 $pattern = '%'.strtr($filterParams['search'], ['!' => '!!', '%' => '!%', '_' => '!_', '[' => '![']).'%';
                 $historyQuery->whereRaw("[OriginalFileName] LIKE ? ESCAPE '!'", [$pattern]);
             }
             if (isset($filterParams['customer_id'])) {
-                $historyQuery->where('CustomerId', (int) $filterParams['customer_id']);
+                $historyQuery->where('CarMakerId', (int) $filterParams['customer_id']);
             }
             if (isset($filterParams['date'])) {
                 $historyQuery->where('SnapshotDate', $filterParams['date']);
@@ -76,7 +76,7 @@ class ImportController extends Controller
                 };
             }
 
-            $history = $historyQuery->with('customer:Id,CustomerName')->orderByDesc('Id')->paginate(10)->appends($filterParams);
+            $history = $historyQuery->with('carmaker:Id,CarMakerName')->orderByDesc('Id')->paginate(10)->appends($filterParams);
         }
 
         $batch = isset($filters['batch'])
@@ -111,9 +111,9 @@ class ImportController extends Controller
         $statusOptions = ImportBatch::statusFilterOptions();
 
         return view('imports.index', compact(
-            'customers',
-            'exportCustomers',
-            'historyCustomers',
+            'carmakers',
+            'exportCarMakers',
+            'historyCarMakers',
             'history',
             'batch',
             'preview',
@@ -137,7 +137,7 @@ class ImportController extends Controller
             'snapshot_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:1900-01-01', 'before_or_equal:'.now('Asia/Jakarta')->toDateString()],
             'file' => ['required', File::types(['xlsx', 'xls', 'xlsm'])->max(8192), 'extensions:xlsx,xls,xlsm'],
         ], [
-            'customer_id.required' => 'Pilih Customer terlebih dahulu.',
+            'customer_id.required' => 'Pilih CarMaker terlebih dahulu.',
             'snapshot_date.required' => 'Isi Tanggal Data Input terlebih dahulu.',
             'snapshot_date.before_or_equal' => 'Tanggal Data Input tidak boleh melebihi hari ini.',
             'file.required' => 'Pilih file Excel terlebih dahulu.',
@@ -224,9 +224,9 @@ class ImportController extends Controller
         if (is_string($search) && trim($search) !== '' && strlen($search) <= 255) {
             $query['search'] = trim($search);
         }
-        $customerId = $request->input('customer_id');
-        if (is_scalar($customerId) && ctype_digit((string) $customerId) && (int) $customerId >= 1) {
-            $query['customer_id'] = (int) $customerId;
+        $carmakerId = $request->input('customer_id');
+        if (is_scalar($carmakerId) && ctype_digit((string) $carmakerId) && (int) $carmakerId >= 1) {
+            $query['customer_id'] = (int) $carmakerId;
         }
         $status = $request->input('status');
         if (is_string($status) && array_key_exists($status, ImportBatch::statusFilterOptions())) {

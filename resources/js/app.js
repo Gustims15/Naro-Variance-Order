@@ -6,7 +6,7 @@ import { initDashboardPage } from './pages/dashboard';
 import { initImportPage } from './pages/import';
 import { initUsersPage } from './pages/users';
 import { initMasterCvPage } from './pages/master-cv';
-import { initCustomersPage } from './pages/customers';
+import { initCarMakersPage } from './pages/carmakers';
 
 document.addEventListener('DOMContentLoaded', () => {
 
@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initImportPage();
     initUsersPage();
     initMasterCvPage();
-    initCustomersPage();
+    initCarMakersPage();
 
     document.querySelectorAll('[data-password-toggle]').forEach(toggle => {
         const password = document.getElementById(toggle.getAttribute('aria-controls'));

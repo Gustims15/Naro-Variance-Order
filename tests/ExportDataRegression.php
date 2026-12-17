@@ -70,14 +70,14 @@ foreach ($cases as $name => $case) {
         }
         unset($snapshot);
     }
-    $bindings = [json_encode($snapshots), (int) $request->CustomerId, json_encode($case['model_ids'] ?? []),
+    $bindings = [json_encode($snapshots), (int) $request->CarMakerId, json_encode($case['model_ids'] ?? []),
         json_encode($case['product_nos'] ?? []), $case['mode'], json_encode($case['cv_ids'] ?? [])];
     $hash = hash_init('sha256');
     $count = 0;
     foreach ($method->invoke($provider, $bindings, 500) as $rows) {
         foreach ($rows as $row) {
-            $row->CustomerId = (int) $request->CustomerId;
-            $row->CustomerName = $manifest['CustomerName'];
+            $row->CarMakerId = (int) $request->CarMakerId;
+            $row->CarMakerName = $manifest['CustomerName'];
             $values = (array) $row;
             ksort($values);
             hash_update($hash, json_encode($values, JSON_THROW_ON_ERROR)."\n");

@@ -17,9 +17,9 @@
 <form method="post" action="{{ route('master-cv.commit', $draft) }}" class="review-modal-stack" data-cv-fetch="commit" data-cv-review-title="{{ $action }}">
     @csrf
     <div class="modal-body review-modal-body">
-        <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
+        <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
         @if ($notice)
-            <p class="customer-alert" role="status">{{ $notice }}</p>
+            <p class="carmaker-alert" role="status">{{ $notice }}</p>
         @endif
         @if (in_array($operation, ['update', 'correct-product', 'CORRECTION'], true))
             <div class="table-responsive">
@@ -45,7 +45,7 @@
             @endif
         @endif
         @foreach ($preview['errors'] as $error)
-            <p class="customer-alert" role="alert">{{ $error['message'] }}</p>
+            <p class="carmaker-alert" role="alert">{{ $error['message'] }}</p>
         @endforeach
     </div>
     <footer class="modal-footer">

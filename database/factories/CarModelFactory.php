@@ -3,7 +3,7 @@
 namespace Database\Factories;
 
 use App\Models\CarModel;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /** @extends Factory<CarModel> */
@@ -13,7 +13,7 @@ class CarModelFactory extends Factory
     public function definition(): array
     {
         return [
-            'CustomerId' => Customer::factory(),
+            'CarMakerId' => CarMaker::factory(),
             'CarModelName' => fake()->unique()->bothify('Model-####-??'),
             'RegisterUser' => 'bf-fixture',
         ];

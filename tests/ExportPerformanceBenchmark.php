@@ -34,7 +34,7 @@ if ($request === null) {
 $manifest = json_decode($request->SourceReferences, true, flags: JSON_THROW_ON_ERROR);
 $parameters = json_decode($request->FilterParameters, true, flags: JSON_THROW_ON_ERROR);
 $filter = ExportFilter::fromArray($parameters);
-$bindings = [json_encode($manifest['Snapshots']), (int) $request->CustomerId,
+$bindings = [json_encode($manifest['Snapshots']), (int) $request->CarMakerId,
     json_encode($filter->values['model_ids']), json_encode($filter->values['product_nos'] ?? []),
     $filter->values['mode'], json_encode($filter->values['cv_ids'] ?? [])];
 $directory = dirname(__DIR__).'/storage/app/private/export-benchmark';
@@ -109,8 +109,8 @@ $source = function () use ($mode, $provider, $bindings, $pdo, &$queries, $deadli
 $observed = function () use ($source, &$count, $hash, $request, $manifest, $rowFile, $deadline): Generator {
     foreach ($source() as $rows) {
         foreach ($rows as $row) {
-            $row->CustomerId = (int) $request->CustomerId;
-            $row->CustomerName = $manifest['CustomerName'];
+            $row->CarMakerId = (int) $request->CarMakerId;
+            $row->CarMakerName = $manifest['CustomerName'];
             $values = (array) $row;
             ksort($values);
             $line = json_encode($values, JSON_THROW_ON_ERROR)."\n";
@@ -129,7 +129,7 @@ try {
     if ($render) {
         $generator = new ExcelReportGenerator($provider);
         $spool = tmpfile();
-        [$models, $customer] = (new ReflectionMethod($generator, 'spoolRows'))->invoke($generator, $observed(), $parameters['ReportType'], $spool);
+        [$models, $carmaker] = (new ReflectionMethod($generator, 'spoolRows'))->invoke($generator, $observed(), $parameters['ReportType'], $spool);
         (new ReflectionMethod($generator, 'capacity'))->invoke($generator, $models);
         rewind($spool);
         $book = new Spreadsheet;
@@ -137,7 +137,7 @@ try {
         $book->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
         $title = $parameters['ReportType'] === ExcelReportGenerator::ORDER ? 'Rekap Order' : 'Rekap Order + Variance';
         $book->getProperties()->setCreator('NORA-PPC')->setTitle($title);
-        (new ReflectionMethod($generator, 'write'))->invoke($generator, $book, $spool, $models, $customer, $title, $parameters['ReportType']);
+        (new ReflectionMethod($generator, 'write'))->invoke($generator, $book, $spool, $models, $carmaker, $title, $parameters['ReportType']);
         $book->setActiveSheetIndex(0);
         (new ReflectionMethod($generator, 'memoryGuard'))->invoke($generator);
         $writer = new Xlsx($book);

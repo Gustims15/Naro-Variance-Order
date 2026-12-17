@@ -8,7 +8,7 @@
         <input type="hidden" name="operation" value="create">
         <input type="hidden" name="mapping_id">
         <div class="modal-body">
-            <p data-cv-fetch-error class="customer-alert" role="alert" hidden></p>
+            <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
             <div class="field">
                 <label for="cvProduct">Product No.</label>
                 <input type="text" class="form-control" id="cvProduct" name="product_no"

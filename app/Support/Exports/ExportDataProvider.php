@@ -66,7 +66,7 @@ final class ExportDataProvider
             static fn (array $snapshot): bool => ! empty($snapshot['IsOutput']),
         ));
 
-        $bindings = [json_encode($manifest['Snapshots'], JSON_THROW_ON_ERROR), (int) $request->CustomerId,
+        $bindings = [json_encode($manifest['Snapshots'], JSON_THROW_ON_ERROR), (int) $request->CarMakerId,
             json_encode($filter->values['model_ids'], JSON_THROW_ON_ERROR),
             json_encode($filter->values['product_nos'] ?? [], JSON_THROW_ON_ERROR),
             $filter->values['mode'], json_encode($filter->values['cv_ids'] ?? [], JSON_THROW_ON_ERROR),
@@ -74,8 +74,8 @@ final class ExportDataProvider
 
         foreach ($this->materializedBatches($bindings, $batchSize, $reportOnly) as $rows) {
             foreach ($rows as $row) {
-                $row->CustomerId = (int) $request->CustomerId;
-                $row->CustomerName = $manifest['CustomerName'];
+                $row->CarMakerId = (int) $request->CarMakerId;
+                $row->CarMakerName = $manifest['CustomerName'];
                 if ($reportOnly) {
                     $row->ReportStartDate = $filter->values['start_date'];
                 }
@@ -147,7 +147,7 @@ final class ExportDataProvider
                     SnapshotVersionId int, CvVersionId int, VarianceRunId int, PreviousVersionId int,
                     SnapshotDate date, ActualUntilDate date, AlgorithmVersion varchar(30), IsOutput bit
                 ) m
-                JOIN dbo.SnapshotVersions v ON v.Id = m.SnapshotVersionId AND v.CustomerId = ?
+                JOIN dbo.SnapshotVersions v ON v.Id = m.SnapshotVersionId AND v.CarMakerId = ?
                 JOIN dbo.VarianceRuns run ON run.Id = m.VarianceRunId
                     AND run.LatestVersionId = m.SnapshotVersionId
                     AND run.PreviousVersionId IS NOT DISTINCT FROM m.PreviousVersionId

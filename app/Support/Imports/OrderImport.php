@@ -4,7 +4,7 @@ namespace App\Support\Imports;
 
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\CvVersion;
 use App\Models\ImportBatch;
 use App\Models\Snapshot;
@@ -33,11 +33,11 @@ final class OrderImport
         private readonly CarModelRegistration $carModels,
     ) {}
 
-    public function stage(User $actor, int $customerId, string $date, UploadedFile $file): ImportBatch
+    public function stage(User $actor, int $carmakerId, string $date, UploadedFile $file): ImportBatch
     {
         $id = (string) Str::uuid();
 
-        Customer::query()->where('IsActive', true)->findOrFail($customerId);
+        CarMaker::query()->where('IsActive', true)->findOrFail($carmakerId);
         $this->expireDrafts($actor);
         $name = basename(str_replace('\\', '/', $file->getClientOriginalName()));
         if ($name === '' || strlen($name) > 255 || preg_match('/\p{Cc}/u', $name) !== 0) {
@@ -60,9 +60,9 @@ final class OrderImport
         }
 
         try {
-            return DB::transaction(function () use ($actor, $customerId, $date, $data, $disk, $file, $hash, $id, $name, $path, $prefix): ImportBatch {
-                Customer::query()->where('IsActive', true)->lockForUpdate()->findOrFail($customerId);
-                [$snapshot, $active] = $this->snapshotState($customerId, $date);
+            return DB::transaction(function () use ($actor, $carmakerId, $date, $data, $disk, $file, $hash, $id, $name, $path, $prefix): ImportBatch {
+                CarMaker::query()->where('IsActive', true)->lockForUpdate()->findOrFail($carmakerId);
+                [$snapshot, $active] = $this->snapshotState($carmakerId, $date);
                 $preview = $data;
                 $preview['expectedVersion'] = $active?->Id;
                 $preview['cvId'] = $this->cvBindingId($active);
@@ -82,11 +82,11 @@ final class OrderImport
                 }
 
                 return $this->audit->runWithContext(new AuditContext($actor->User), function () use (
-                    $actor, $customerId, $date, $errors, $file, $hash, $id, $name, $path, $preview, $snapshot, $warnings
+                    $actor, $carmakerId, $date, $errors, $file, $hash, $id, $name, $path, $preview, $snapshot, $warnings
                 ): ImportBatch {
                     $batch = new ImportBatch;
                     $batch->forceFill([
-                        'UserId' => $actor->Id, 'CustomerId' => $customerId, 'StagingId' => $id,
+                        'UserId' => $actor->Id, 'CarMakerId' => $carmakerId, 'StagingId' => $id,
                         'OriginalFileName' => $name, 'FilePath' => $path, 'FileHash' => $hash, 'FileSize' => $file->getSize(),
                         'ImportType' => $snapshot === null ? 'NEW' : 'REVISION', 'TargetSnapshotId' => $snapshot?->Id,
                         'SnapshotDate' => $date, 'Status' => $errors === 0 ? 'READY' : 'FAILED',
@@ -137,7 +137,7 @@ final class OrderImport
                 return;
             }
             abort_if($batch->ExpiredAt->isPast(), 410, 'Preview sudah kedaluwarsa.');
-            Customer::query()->where('IsActive', true)->lockForUpdate()->findOrFail($batch->CustomerId);
+            CarMaker::query()->where('IsActive', true)->lockForUpdate()->findOrFail($batch->CarMakerId);
             $data = $this->staged($batch);
             if (! in_array($actual, $data['dates'], true)) {
                 throw ValidationException::withMessages(['actual_date' => 'Pilih salah satu SR ISSUE DATE dari workbook.']);
@@ -184,9 +184,9 @@ final class OrderImport
         Gate::forUser($actor)->authorize(Permission::ImportOrders->value);
 
         return DB::transaction(function () use ($actor, $id): ImportBatch {
-            $customerId = ImportBatch::query()->where('UserId', $actor->Id)->whereKey($id)->value('CustomerId');
-            if ($customerId !== null) {
-                VarianceLock::acquire((int) $customerId);
+            $carmakerId = ImportBatch::query()->where('UserId', $actor->Id)->whereKey($id)->value('CarMakerId');
+            if ($carmakerId !== null) {
+                VarianceLock::acquire((int) $carmakerId);
             }
             $batch = ImportBatch::query()->where('UserId', $actor->Id)->lockForUpdate()->findOrFail($id);
 
@@ -304,7 +304,7 @@ final class OrderImport
 
     public function publish(ImportBatch $batch, User $actor): array
     {
-        VarianceLock::acquire($batch->CustomerId);
+        VarianceLock::acquire($batch->CarMakerId);
         $data = $this->staged($batch);
         if (
             ! isset($data['hash'], $data['sheets'])
@@ -319,13 +319,13 @@ final class OrderImport
                 'Integritas data staging tidak valid. Silakan lakukan preview import ulang.'
             );
         }
-        $customer = Customer::query()->lockForUpdate()->findOrFail($batch->CustomerId);
-        if (! $customer->IsActive) {
-            throw OperationConflict::customerInactive();
+        $carmaker = CarMaker::query()->lockForUpdate()->findOrFail($batch->CarMakerId);
+        if (! $carmaker->IsActive) {
+            throw OperationConflict::carmakerInactive();
         }
 
         $date = $batch->SnapshotDate->toDateString();
-        [$snapshot, $active] = $this->snapshotState($customer->Id, $date);
+        [$snapshot, $active] = $this->snapshotState($carmaker->Id, $date);
         $actual = $batch->ActualUntilDate->toDateString();
         if ($snapshot !== null) {
             Gate::forUser($actor)->authorize(Permission::ReviseSnapshot->value);
@@ -343,19 +343,19 @@ final class OrderImport
         }
         if ($snapshot === null) {
             $snapshot = new Snapshot;
-            $snapshot->forceFill(['CustomerId' => $customer->Id, 'SnapshotDate' => $date])->save();
+            $snapshot->forceFill(['CarMakerId' => $carmaker->Id, 'SnapshotDate' => $date])->save();
         }
         $batch->forceFill(['TargetSnapshotId' => $snapshot->Id])->save();
         $next = (int) SnapshotVersion::query()->where('SnapshotId', $snapshot->Id)->max('VersionNumber') + 1;
         $version = new SnapshotVersion;
         $version->forceFill([
-            'SnapshotId' => $snapshot->Id, 'ImportBatchId' => $batch->Id, 'CustomerId' => $customer->Id,
+            'SnapshotId' => $snapshot->Id, 'ImportBatchId' => $batch->Id, 'CarMakerId' => $carmaker->Id,
             'VersionNumber' => $next, 'ReceivedDate' => $batch->RegisterDate->setTimezone('Asia/Jakarta')->toDateString(),
             'ActualUntilDate' => $actual, 'RevisionReason' => $batch->RevisionReason,
             'NormalizedDataHash' => $data['hash'], 'IsActive' => true, 'CvVersionId' => $this->cvBindingId($active),
         ])->save();
 
-        $models = $this->carModels->resolveOrCreate($actor, $customer->Id, array_column($data['sheets'], 'model'));
+        $models = $this->carModels->resolveOrCreate($actor, $carmaker->Id, array_column($data['sheets'], 'model'));
         foreach ($data['sheets'] as $order => $sheet) {
             $this->persistSheet($version->Id, $models[$order]['CarModelId'], $order + 1, $sheet, $actor);
         }
@@ -383,9 +383,9 @@ final class OrderImport
         });
     }
 
-    private function snapshotState(int $customer, string $date): array
+    private function snapshotState(int $carmaker, string $date): array
     {
-        $snapshot = Snapshot::query()->where('CustomerId', $customer)->where('SnapshotDate', $date)->first();
+        $snapshot = Snapshot::query()->where('CarMakerId', $carmaker)->where('SnapshotDate', $date)->first();
         $active = $snapshot === null ? null : SnapshotVersion::query()
             ->where('SnapshotId', $snapshot->Id)
             ->where('IsDeleted', false)

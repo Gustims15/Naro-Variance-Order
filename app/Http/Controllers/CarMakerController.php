@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Permission;
-use App\Models\Customer;
-use App\Support\Customers\CustomerManagement;
+use App\Models\CarMaker;
+use App\Support\CarMakers\CarMakerManagement;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,15 +13,15 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
-class CustomerController extends Controller
+class CarMakerController extends Controller
 {
     public function __construct(
-        private readonly CustomerManagement $management,
+        private readonly CarMakerManagement $management,
     ) {}
 
     public function index(Request $request): View
     {
-        Gate::authorize(Permission::ManageCustomers->value);
+        Gate::authorize(Permission::ManageCarMakers->value);
 
         $filters = $request->validate([
             'search' => [
@@ -39,11 +39,11 @@ class CustomerController extends Controller
         $search = trim($filters['search'] ?? '');
         $status = $filters['status'] ?? '';
 
-        $query = Customer::query()
+        $query = CarMaker::query()
             ->notDeleted()
             ->select([
                 'Id',
-                'CustomerName',
+                'CarMakerName',
                 'IsActive',
             ]);
 
@@ -55,7 +55,7 @@ class CustomerController extends Controller
             );
 
             $query->where(
-                'CustomerName',
+                'CarMakerName',
                 'like',
                 '%'.$escapedSearch.'%'
             );
@@ -68,28 +68,28 @@ class CustomerController extends Controller
             );
         }
 
-        $customers = $query
-            ->orderBy('CustomerName')
+        $carmakers = $query
+            ->orderBy('CarMakerName')
             ->orderBy('Id')
             ->paginate(15)
             ->withQueryString();
 
-        return view('customers.index', [
-            'customers' => $customers,
+        return view('carmakers.index', [
+            'carmakers' => $carmakers,
             'search' => $search,
             'status' => $status,
             'listQuery' => array_filter(['search' => $search, 'status' => $status])
-                + ($customers->currentPage() > 1 ? ['page' => $customers->currentPage()] : []),
+                + ($carmakers->currentPage() > 1 ? ['page' => $carmakers->currentPage()] : []),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        Gate::authorize(Permission::ManageCustomers->value);
+        Gate::authorize(Permission::ManageCarMakers->value);
 
-        $validated = $this->validateCustomer(
+        $validated = $this->validateCarMaker(
             $request,
-            'createCustomer'
+            'createCarMaker'
         );
 
         try {
@@ -99,53 +99,53 @@ class CustomerController extends Controller
                 $validated['status'] === 'active',
             );
         } catch (ValidationException $exception) {
-            throw $exception->errorBag('createCustomer');
+            throw $exception->errorBag('createCarMaker');
         }
 
         return redirect()
-            ->route('customers.index')
-            ->with('status', 'Customer berhasil ditambahkan.');
+            ->route('carmakers.index')
+            ->with('status', 'CarMaker berhasil ditambahkan.');
     }
 
     public function update(
         Request $request,
-        Customer $customer,
+        CarMaker $carmaker,
     ): RedirectResponse {
-        Gate::authorize(Permission::ManageCustomers->value);
+        Gate::authorize(Permission::ManageCarMakers->value);
 
         $request->merge([
-            '_customer_id' => $customer->getKey(),
+            '_customer_id' => $carmaker->getKey(),
         ]);
 
-        $validated = $this->validateCustomer(
+        $validated = $this->validateCarMaker(
             $request,
-            'editCustomer',
-            $customer,
+            'editCarMaker',
+            $carmaker,
         );
 
         try {
             $this->management->update(
                 $request->user(),
-                $customer,
+                $carmaker,
                 $validated['name'],
                 $validated['status'] === 'active',
             );
         } catch (ValidationException $exception) {
-            throw $exception->errorBag('editCustomer');
+            throw $exception->errorBag('editCarMaker');
         }
 
         return $this->returnToList($request)
-            ->with('status', 'Customer berhasil diperbarui.');
+            ->with('status', 'CarMaker berhasil diperbarui.');
     }
 
     public function setStatus(
         Request $request,
-        Customer $customer,
+        CarMaker $carmaker,
     ): RedirectResponse {
-        Gate::authorize(Permission::ManageCustomers->value);
+        Gate::authorize(Permission::ManageCarMakers->value);
 
         $validated = $request->validateWithBag(
-            'customerStatus',
+            'carmakerStatus',
             [
                 'status' => [
                     'required',
@@ -154,46 +154,46 @@ class CustomerController extends Controller
                 ],
             ],
             [
-                'status.required' => 'Status Customer wajib dipilih.',
-                'status.string' => 'Status Customer tidak valid.',
-                'status.in' => 'Status Customer tidak valid.',
+                'status.required' => 'Status CarMaker wajib dipilih.',
+                'status.string' => 'Status CarMaker tidak valid.',
+                'status.in' => 'Status CarMaker tidak valid.',
             ]
         );
 
         try {
             $this->management->setStatus(
                 $request->user(),
-                $customer,
+                $carmaker,
                 $validated['status'] === 'active',
             );
         } catch (ValidationException $exception) {
-            throw $exception->errorBag('customerStatus');
+            throw $exception->errorBag('carmakerStatus');
         }
 
         return $this->returnToList($request)
-            ->with('status', 'Status Customer berhasil diperbarui.');
+            ->with('status', 'Status CarMaker berhasil diperbarui.');
     }
 
-    public function destroy(Request $request, Customer $customer): RedirectResponse
+    public function destroy(Request $request, CarMaker $carmaker): RedirectResponse
     {
-        Gate::authorize(Permission::DeleteCustomers->value);
+        Gate::authorize(Permission::DeleteCarMakers->value);
 
-        $this->management->delete($request->user(), $customer);
+        $this->management->delete($request->user(), $carmaker);
 
-        return $this->returnToList($request)->with('status', 'Customer berhasil dihapus.');
+        return $this->returnToList($request)->with('status', 'CarMaker berhasil dihapus.');
     }
 
     private function returnToList(Request $request): RedirectResponse
     {
         $query = array_intersect_key($request->query(), array_flip(['search', 'status', 'page']));
 
-        return redirect()->route('customers.index', array_filter($query, is_string(...)));
+        return redirect()->route('carmakers.index', array_filter($query, is_string(...)));
     }
 
-    private function validateCustomer(
+    private function validateCarMaker(
         Request $request,
         string $errorBag,
-        ?Customer $customer = null,
+        ?CarMaker $carmaker = null,
     ): array {
         if (is_string($request->input('name'))) {
             $request->merge([
@@ -202,13 +202,13 @@ class CustomerController extends Controller
         }
 
         $uniqueName = Rule::unique(
-            Customer::class,
-            'CustomerName'
+            CarMaker::class,
+            'CarMakerName'
         );
 
-        if ($customer !== null) {
+        if ($carmaker !== null) {
             $uniqueName->ignore(
-                $customer->getKey(),
+                $carmaker->getKey(),
                 'Id'
             );
         }
@@ -231,7 +231,7 @@ class CustomerController extends Controller
                             || preg_match('//u', $value) !== 1
                         ) {
                             $fail(
-                                'Nama Customer harus berupa teks UTF-8 yang valid dan maksimal 150 byte.'
+                                'Nama CarMaker harus berupa teks UTF-8 yang valid dan maksimal 150 byte.'
                             );
                         }
                     },
@@ -244,12 +244,12 @@ class CustomerController extends Controller
                 ],
             ],
             [
-                'name.required' => 'Nama Customer wajib diisi.',
-                'name.string' => 'Nama Customer harus berupa teks.',
-                'name.unique' => 'Nama Customer sudah terdaftar.',
-                'status.required' => 'Status Customer wajib dipilih.',
-                'status.string' => 'Status Customer tidak valid.',
-                'status.in' => 'Status Customer tidak valid.',
+                'name.required' => 'Nama CarMaker wajib diisi.',
+                'name.string' => 'Nama CarMaker harus berupa teks.',
+                'name.unique' => 'Nama CarMaker sudah terdaftar.',
+                'status.required' => 'Status CarMaker wajib dipilih.',
+                'status.string' => 'Status CarMaker tidak valid.',
+                'status.in' => 'Status CarMaker tidak valid.',
             ]
         );
     }

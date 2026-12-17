@@ -16,8 +16,8 @@ enum Permission: string
     case ExportSelected = 'export-selected';
     case ExportBulk = 'export-bulk';
     case ExportByCv = 'export-by-cv';
-    case ManageCustomers = 'manage-customers';
-    case DeleteCustomers = 'delete-customers';
+    case ManageCarMakers = 'manage-customers';
+    case DeleteCarMakers = 'delete-customers';
     case ViewMasterCv = 'view-master-cv';
     case ManageMasterCv = 'manage-master-cv';
     case ImportCv = 'import-cv';
@@ -33,7 +33,7 @@ enum Permission: string
             self::SelectExportFilters, self::ExportAll, self::ExportSelected, self::ExportBulk,
             self::ExportByCv => [UserRole::SuperAdmin, UserRole::Admin],
             self::ImportOrders, self::ViewImportHistory, self::ReviseSnapshot, self::DeleteCompletedOrders,
-            self::ManageCustomers, self::DeleteCustomers, self::ViewMasterCv, self::ManageMasterCv,
+            self::ManageCarMakers, self::DeleteCarMakers, self::ViewMasterCv, self::ManageMasterCv,
             self::ImportCv => [UserRole::SuperAdmin, UserRole::Staff],
             self::RestoreSnapshot, self::ManageUsers, self::ViewActivityLogs,
             self::ProcessVariance, self::ChangeUserRoles, self::RebindSnapshotCv => [UserRole::SuperAdmin],

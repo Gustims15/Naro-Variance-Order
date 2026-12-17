@@ -16,9 +16,9 @@ final class OperationConflict extends RuntimeException
         return new self('snapshot_changed', 'Versi aktif berubah. Unggah ulang untuk membuat preview.');
     }
 
-    public static function customerInactive(): self
+    public static function carmakerInactive(): self
     {
-        return new self('customer_inactive', 'Customer nonaktif.');
+        return new self('customer_inactive', 'CarMaker nonaktif.');
     }
 
     public static function stagingMissing(): self

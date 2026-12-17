@@ -23,7 +23,7 @@ class SnapshotVersion extends Model
             'SnapshotId' => 'integer',
             'CvVersionId' => 'integer',
             'ImportBatchId' => 'integer',
-            'CustomerId' => 'integer',
+            'CarMakerId' => 'integer',
             'VersionNumber' => 'integer',
             'ReceivedDate' => 'immutable_date',
             'ActualUntilDate' => 'immutable_date',

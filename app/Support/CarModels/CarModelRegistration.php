@@ -7,7 +7,7 @@ namespace App\Support\CarModels;
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
 use App\Models\CarModel;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
@@ -24,7 +24,7 @@ final class CarModelRegistration
 
     /**
      * Resolve existing Car Models or register new Car Models
-     * within the selected Customer scope.
+     * within the selected CarMaker scope.
      *
      * @param  array<array-key, mixed>  $carModelNames
      * @return list<array{
@@ -34,12 +34,12 @@ final class CarModelRegistration
      */
     public function resolveOrCreate(
         User $actor,
-        int $customerId,
+        int $carmakerId,
         array $carModelNames,
     ): array {
-        if ($customerId <= 0) {
+        if ($carmakerId <= 0) {
             throw ValidationException::withMessages([
-                'customer_id' => 'Customer tidak valid.',
+                'customer_id' => 'CarMaker tidak valid.',
             ]);
         }
 
@@ -57,7 +57,7 @@ final class CarModelRegistration
 
         return DB::transaction(function () use (
             $actor,
-            $customerId,
+            $carmakerId,
             $normalizedNames,
         ): array {
             $verifiedActor = User::query()
@@ -73,26 +73,26 @@ final class CarModelRegistration
             Gate::forUser($verifiedActor)
                 ->authorize(Permission::ImportOrders->value);
 
-            $customer = Customer::query()
+            $carmaker = CarMaker::query()
                 ->lockForUpdate()
-                ->find($customerId);
+                ->find($carmakerId);
 
-            if ($customer === null) {
+            if ($carmaker === null) {
                 throw ValidationException::withMessages([
-                    'customer_id' => 'Customer tidak ditemukan.',
+                    'customer_id' => 'CarMaker tidak ditemukan.',
                 ]);
             }
 
-            if (! $customer->IsActive) {
+            if (! $carmaker->IsActive) {
                 throw ValidationException::withMessages([
-                    'customer_id' => 'Customer tidak aktif.',
+                    'customer_id' => 'CarMaker tidak aktif.',
                 ]);
             }
 
             return $this->audit->runWithContext(
                 new AuditContext($verifiedActor->User),
                 function () use (
-                    $customer,
+                    $carmaker,
                     $normalizedNames,
                     $verifiedActor,
                 ): array {
@@ -106,8 +106,8 @@ final class CarModelRegistration
                         if (! isset($resolved[$cacheKey])) {
                             $carModel = CarModel::query()
                                 ->where(
-                                    'CustomerId',
-                                    $customer->getKey()
+                                    'CarMakerId',
+                                    $carmaker->getKey()
                                 )
                                 ->where('CarModelName', $name)
                                 ->first(['Id']);
@@ -116,7 +116,7 @@ final class CarModelRegistration
                                 $carModel = new CarModel;
 
                                 $carModel->forceFill([
-                                    'CustomerId' => $customer->getKey(),
+                                    'CarMakerId' => $carmaker->getKey(),
                                     'CarModelName' => $name,
                                 ]);
 
@@ -135,7 +135,7 @@ final class CarModelRegistration
                     }
 
                     if ($registered > 0) {
-                        $this->audit->record(ActivityEvent::CarModelsRegistered, $verifiedActor, (int) $customer->getKey(),
+                        $this->audit->record(ActivityEvent::CarModelsRegistered, $verifiedActor, (int) $carmaker->getKey(),
                             after: ['RegisteredModels' => $registered]);
                     }
 

@@ -37,7 +37,7 @@
 
 <div class="dashboard-page" id="dashboardPage" data-dashboard-url="{{ route('dashboard') }}">
     <div class="dashboard-monitoring" id="dashboardMonitoring">
-        <strong id="dashboardScope">Semua Customer · Semua Model Type</strong>
+        <strong id="dashboardScope">Semua CarMaker · Semua Model Type</strong>
         <span id="dashboardStatus" role="status" aria-live="polite">Memuat data...</span>
     </div>
 
@@ -103,14 +103,14 @@
         <form id="dashboardFilterForm">
             <div class="modal-body">
                 <div class="field">
-                    <label for="dashboardCustomer">Customer</label>
+                    <label for="dashboardCarMaker">CarMaker</label>
                     <select class="form-control"
-                            id="dashboardCustomer"
+                            id="dashboardCarMaker"
                             name="customer_id">
-                        <option value="all">Semua Customer</option>
-                        @foreach ($customers as $customer)
-                            <option value="{{ $customer->Id }}">
-                                {{ $customer->CustomerName }}{{ $customer->IsActive ? '' : ' (Nonaktif)' }}
+                        <option value="all">Semua CarMaker</option>
+                        @foreach ($carmakers as $carmaker)
+                            <option value="{{ $carmaker->Id }}">
+                                {{ $carmaker->CarMakerName }}{{ $carmaker->IsActive ? '' : ' (Nonaktif)' }}
                             </option>
                         @endforeach
                     </select>

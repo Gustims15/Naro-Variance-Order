@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\Permission;
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Support\Dashboard\DashboardCache;
 use App\Support\Dashboard\DashboardRead;
 use Carbon\CarbonImmutable;
@@ -31,7 +31,7 @@ class DashboardController extends Controller
                 'month' => ['nullable', 'date_format:Y-m'],
             ]);
 
-            $customer = isset($input['customer_id']) ? (int) $input['customer_id'] : null;
+            $carmaker = isset($input['customer_id']) ? (int) $input['customer_id'] : null;
             $model = isset($input['model_id']) ? (int) $input['model_id'] : null;
             $week = $input['week'] ?? null;
 
@@ -42,13 +42,13 @@ class DashboardController extends Controller
             $mode = $input['mode'] ?? null;
             $cacheStatus = 'BYPASS';
             if ($input['dashboard_data'] === 'periods') {
-                $data = ['periods' => $reader->periods($customer, $model),
-                    'months' => $reader->months($customer, $model)];
+                $data = ['periods' => $reader->periods($carmaker, $model),
+                    'months' => $reader->months($carmaker, $model)];
             } elseif ($mode === 'monthly') {
                 if (empty($input['month'])) {
                     throw ValidationException::withMessages(['month' => 'Pilih bulan laporan.']);
                 }
-                [$data, $cacheStatus] = $cache->monthly($request->user(), $customer, $model, $input['month']);
+                [$data, $cacheStatus] = $cache->monthly($request->user(), $carmaker, $model, $input['month']);
             } elseif ($mode === 'weekly') {
                 $start = $input['start'] ?? null;
                 $end = $input['end'] ?? null;
@@ -59,10 +59,10 @@ class DashboardController extends Controller
                         throw ValidationException::withMessages(['end' => 'Maksimal 12 minggu dalam satu tampilan.']);
                     }
                 }
-                [$data, $cacheStatus] = $cache->weekly($request->user(), $customer, $model, $start, $end);
+                [$data, $cacheStatus] = $cache->weekly($request->user(), $carmaker, $model, $start, $end);
             } else {
                 // Existing read-only audit contract.
-                $data = $reader->summary($customer, $model, $week);
+                $data = $reader->summary($carmaker, $model, $week);
             }
 
             return response()->json($data)
@@ -70,10 +70,10 @@ class DashboardController extends Controller
                 ->header('X-NORA-Dashboard-Cache', $cacheStatus);
         }
 
-        $customers = Customer::query()
-            ->select(['Id', 'CustomerName', 'IsActive'])
-            ->availableForReporting()->orderBy('CustomerName')->orderBy('Id')->get();
+        $carmakers = CarMaker::query()
+            ->select(['Id', 'CarMakerName', 'IsActive'])
+            ->availableForReporting()->orderBy('CarMakerName')->orderBy('Id')->get();
 
-        return view('dashboard.index', ['customers' => $customers]);
+        return view('dashboard.index', ['carmakers' => $carmakers]);
     }
 }

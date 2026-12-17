@@ -9,11 +9,11 @@
 <div class="page-stack">
     <section class="card" aria-labelledby="activityTitle">
         <header class="card-heading users-toolbar">
-            <h1 class="customers-title" id="activityTitle">Riwayat Aktivitas</h1>
+            <h1 class="carmakers-title" id="activityTitle">Riwayat Aktivitas</h1>
         </header>
         <div class="card-body">
             @if ($errors->any())
-                <p class="customer-alert customer-alert-error" role="alert">Filter tidak valid. Pilih kembali nilai filter.</p>
+                <p class="carmaker-alert carmaker-alert-error" role="alert">Filter tidak valid. Pilih kembali nilai filter.</p>
             @endif
             <form action="{{ route('activity-logs.index') }}" method="get" class="users-filters">
                 <input type="search" name="search" value="{{ $filters['search'] ?? '' }}" class="form-control"

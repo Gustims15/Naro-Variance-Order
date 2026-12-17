@@ -28,22 +28,22 @@
                 <h3 class="export-section-title">Data dan periode</h3>
 
                 <div class="field">
-                    <label for="exportCustomer">Customer</label>
-                    <div class="export-picker" id="exportCustomerPicker">
-                        <button type="button" class="form-control export-picker-trigger" id="exportCustomer"
-                                aria-expanded="false" aria-controls="exportCustomerPanel" aria-describedby="exportCustomerHint">
-                            <span data-picker-caption>Semua Customer</span>
+                    <label for="exportCarMaker">CarMaker</label>
+                    <div class="export-picker" id="exportCarMakerPicker">
+                        <button type="button" class="form-control export-picker-trigger" id="exportCarMaker"
+                                aria-expanded="false" aria-controls="exportCarMakerPanel" aria-describedby="exportCarMakerHint">
+                            <span data-picker-caption>Semua CarMaker</span>
                             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m5 7.5 5 5 5-5"/></svg>
                         </button>
-                        <div class="export-picker-panel" id="exportCustomerPanel" hidden>
-                            <input type="search" class="form-control" data-picker-search placeholder="Cari customer..." aria-label="Cari customer" autocomplete="off">
-                            <label class="export-picker-option export-picker-all"><input type="checkbox" data-picker-all checked> <span>Semua Customer</span></label>
+                        <div class="export-picker-panel" id="exportCarMakerPanel" hidden>
+                            <input type="search" class="form-control" data-picker-search placeholder="Cari carmaker..." aria-label="Cari carmaker" autocomplete="off">
+                            <label class="export-picker-option export-picker-all"><input type="checkbox" data-picker-all checked> <span>Semua CarMaker</span></label>
                             <button type="button" class="btn btn-secondary" data-picker-clear disabled>Hapus pilihan</button>
-                            <div class="export-picker-list" data-picker-list role="group" aria-label="Pilihan customer"></div>
+                            <div class="export-picker-list" data-picker-list role="group" aria-label="Pilihan carmaker"></div>
                             <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
                         </div>
                     </div>
-                    <small id="exportCustomerHint">Bisa pilih beberapa customer.</small>
+                    <small id="exportCarMakerHint">Bisa pilih beberapa carmaker.</small>
                 </div>
                 <div class="field">
                     <label for="exportModelType">Model Type</label>
@@ -110,7 +110,7 @@
                             <p class="form-note" data-picker-status role="status" aria-live="polite"></p>
                         </div>
                     </div>
-                    <p class="form-note" id="exportFamilyEmpty">Mengikuti customer, model, dan periode.</p>
+                    <p class="form-note" id="exportFamilyEmpty">Mengikuti carmaker, model, dan periode.</p>
                 </div>
                 <fieldset class="field" id="weeklyReportType">
                     <label for="exportReportType" id="exportReportTypeTitle">Tipe Laporan</label>
@@ -212,7 +212,7 @@
                     <span class="export-progress-fill" id="exportProgressFill"></span>
                 </div>
                 <div class="export-progress-detail">
-                    <span id="exportProgressCustomers"></span>
+                    <span id="exportProgressCarMakers"></span>
                     <span id="exportProgressCaption">Tahapan selesai</span>
                 </div>
             </div>

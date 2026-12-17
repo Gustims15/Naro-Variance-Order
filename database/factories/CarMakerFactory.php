@@ -2,17 +2,17 @@
 
 namespace Database\Factories;
 
-use App\Models\Customer;
+use App\Models\CarMaker;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
-/** @extends Factory<Customer> */
-class CustomerFactory extends Factory
+/** @extends Factory<CarMaker> */
+class CarMakerFactory extends Factory
 {
     /** @return array<string, mixed> */
     public function definition(): array
     {
         return [
-            'CustomerName' => 'BF '.fake()->unique()->numerify('############'),
+            'CarMakerName' => 'BF '.fake()->unique()->numerify('############'),
             'RegisterUser' => 'bf-fixture',
         ];
     }

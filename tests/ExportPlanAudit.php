@@ -17,9 +17,9 @@ if ($db->getDatabaseName() !== 'Nora_ppc' || (int) $db->getConfig('port') !== 14
 $request = $db->table('dbo.ExportRequests')->where('Id', (int) ($argv[1] ?? 1))->first();
 $manifest = json_decode($request->SourceReferences, true, flags: JSON_THROW_ON_ERROR);
 $filter = ExportFilter::fromArray(json_decode($request->FilterParameters, true, flags: JSON_THROW_ON_ERROR));
-$bindings = [json_encode($manifest['Snapshots']), (int) $request->CustomerId,
+$bindings = [json_encode($manifest['Snapshots']), (int) $request->CarMakerId,
     json_encode($filter->values['model_ids']), json_encode($filter->values['product_nos'] ?? []),
-    $filter->values['mode'], json_encode($filter->values['cv_ids'] ?? [])];
+    $filter->values['mode'], json_encode($filter->values['cv_ids'] ?? []), json_encode($filter->values['families'] ?? [])];
 $provider = new ExportDataProvider;
 $sql = (new ReflectionMethod($provider, 'sql'))->invoke($provider);
 $pdo = $db->getPdo();

@@ -17,7 +17,7 @@ use Throwable;
  */
 final class DashboardCache
 {
-    private const string FORMAT = 'dashboard-summary-v2';
+    private const string FORMAT = 'dashboard-summary-v3-carmaker';
 
     private const int TTL = 86400;
 
@@ -28,17 +28,17 @@ final class DashboardCache
     public function __construct(private readonly DashboardRead $reader) {}
 
     /** @return array{0: array, 1: string} */
-    public function monthly(User $actor, ?int $customer, ?int $model, string $month): array
+    public function monthly(User $actor, ?int $carmaker, ?int $model, string $month): array
     {
-        return $this->remember($actor, ['monthly', $customer, $model, $month],
-            fn (): array => $this->reader->monthly($actor, $customer, $model, $month));
+        return $this->remember($actor, ['monthly', $carmaker, $model, $month],
+            fn (): array => $this->reader->monthly($actor, $carmaker, $model, $month));
     }
 
     /** @return array{0: array, 1: string} */
-    public function weekly(User $actor, ?int $customer, ?int $model, ?string $start, ?string $end): array
+    public function weekly(User $actor, ?int $carmaker, ?int $model, ?string $start, ?string $end): array
     {
-        return $this->remember($actor, ['weekly', $customer, $model, $start, $end],
-            fn (): array => $this->reader->weekly($customer, $model, $start, $end));
+        return $this->remember($actor, ['weekly', $carmaker, $model, $start, $end],
+            fn (): array => $this->reader->weekly($carmaker, $model, $start, $end));
     }
 
     private function remember(User $actor, array $scope, Closure $compute): array
@@ -91,13 +91,13 @@ final class DashboardCache
                 SELECT
                     DB_NAME() AS DatabaseName,
                     CONVERT(nvarchar(128), SERVERPROPERTY('ServerName')) AS ServerName,
-                    JSON_QUERY((SELECT Id, CustomerName, IsActive, IsDeleted, RegisterDate, UpdateDate
-                        FROM dbo.Customers ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Customers,
-                    JSON_QUERY((SELECT Id, CustomerId, CarModelName, RegisterDate, UpdateDate
+                    JSON_QUERY((SELECT Id, CarMakerName, IsActive, IsDeleted, RegisterDate, UpdateDate
+                        FROM dbo.CarMakers ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CarMakers,
+                    JSON_QUERY((SELECT Id, CarMakerId, CarModelName, RegisterDate, UpdateDate
                         FROM dbo.CarModels ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Models,
-                    JSON_QUERY((SELECT Id, CustomerId, SnapshotDate, RegisterDate, UpdateDate
+                    JSON_QUERY((SELECT Id, CarMakerId, SnapshotDate, RegisterDate, UpdateDate
                         FROM dbo.Snapshots ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Snapshots,
-                    JSON_QUERY((SELECT Id, SnapshotId, CustomerId, ImportBatchId, VersionNumber,
+                    JSON_QUERY((SELECT Id, SnapshotId, CarMakerId, ImportBatchId, VersionNumber,
                         NormalizedDataHash, CvVersionId, ActualUntilDate, IsActive, IsDeleted, RegisterDate, UpdateDate
                         FROM dbo.SnapshotVersions ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Versions,
                     JSON_QUERY((SELECT b.Id, b.Status, b.IsDeleted, b.RegisterDate, b.UpdateDate

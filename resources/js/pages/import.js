@@ -12,16 +12,16 @@ export function initImportPage() {
     const page = document.getElementById('importPage');
     if (!page) return;
 
-    const exportCustomerOptions = document.createElement('select');
-    exportCustomerOptions.appendChild(page.querySelector('#importExportCustomerOptions').content.cloneNode(true));
+    const exportCarMakerOptions = document.createElement('select');
+    exportCarMakerOptions.appendChild(page.querySelector('#importExportCarMakerOptions').content.cloneNode(true));
     initDashboardExport(page, () => ({
-        customer: { select: exportCustomerOptions, value: 'all' },
+        carmaker: { select: exportCarMakerOptions, value: 'all' },
         modelType: { value: 'all' },
         period: { select: null, value: '' }
     }));
 
     const form = page.querySelector('#importForm');
-    const customerSelect = form.elements.customer_id;
+    const carmakerSelect = form.elements.customer_id;
     const dateInput = form.elements.snapshot_date;
     const fileInput = form.elements.file;
     const dropzone = page.querySelector('#importDropzone');
@@ -112,8 +112,8 @@ export function initImportPage() {
         const file = fileInput.files?.[0] ?? null;
         const validFile = file !== null && validateSelectedFile(file) === null;
         const ready = !isSubmitting
-            && !customerSelect.disabled
-            && customerSelect.value !== ''
+            && !carmakerSelect.disabled
+            && carmakerSelect.value !== ''
             && dateInput.value !== ''
             && validFile;
 
@@ -142,7 +142,7 @@ export function initImportPage() {
         renderSelectedFile();
     }
 
-    customerSelect.addEventListener('change', syncSubmitState);
+    carmakerSelect.addEventListener('change', syncSubmitState);
     dateInput.addEventListener('input', syncSubmitState);
     dateInput.addEventListener('change', syncSubmitState);
     fileInput.addEventListener('change', renderSelectedFile);
@@ -258,7 +258,7 @@ export function initImportPage() {
     const deleteForm = page.querySelector('#deleteImportForm');
     const deleteMessage = page.querySelector('#deleteImportMessage');
     const deleteFileName = page.querySelector('#deleteImportFileName');
-    const deleteCustomerName = page.querySelector('#deleteImportCustomerName');
+    const deleteCarMakerName = page.querySelector('#deleteImportCarMakerName');
     const deleteSnapshotDate = page.querySelector('#deleteImportSnapshotDate');
     const deleteConfirmBtn = page.querySelector('#deleteImportConfirmBtn');
 
@@ -270,7 +270,7 @@ export function initImportPage() {
             trigger.closest('[popover]')?.hidePopover();
             deleteForm.action = trigger.dataset.deleteUrl;
             deleteFileName.textContent = trigger.dataset.deleteFile || '—';
-            deleteCustomerName.textContent = trigger.dataset.deleteCustomer || '—';
+            deleteCarMakerName.textContent = trigger.dataset.deleteCarmaker || '—';
             deleteSnapshotDate.textContent = trigger.dataset.deleteDate || '—';
             deleteMessage.textContent = trigger.dataset.deleteCompleted === '1'
                 ? 'Apakah Anda yakin ingin menghapus data impor ini? Data order tidak akan digunakan lagi dalam perhitungan dan laporan sistem.'

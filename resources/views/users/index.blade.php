@@ -127,7 +127,7 @@
             @csrf
             <div class="modal-body review-modal-body user-form-body">
                 @if ($errors->createUser->any())
-                    <div class="customer-alert customer-alert-error" role="alert">
+                    <div class="carmaker-alert carmaker-alert-error" role="alert">
                         <ul class="users-errors">
                             @foreach ($errors->createUser->all() as $error)
                                 <li>{{ $error }}</li>

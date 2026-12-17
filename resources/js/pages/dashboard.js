@@ -539,7 +539,7 @@ export function initDashboardPage() {
     const page = get('dashboardPage');
     if (!page) return;
 
-    const customer = get('dashboardCustomer');
+    const carmaker = get('dashboardCarMaker');
     const modelType = get('dashboardModelType');
     const form = get('dashboardFilterForm');
     const modal = get('filterModal');
@@ -552,7 +552,7 @@ export function initDashboardPage() {
     const status = get('dashboardStatus');
     const chartIds = ['orderTrendChart', 'actualForecastChart', 'orderVarianceChart', 'varianceDistributionChart'];
     const kpis = ['kpiTotalProducts', 'kpiTotalOrderQty', 'kpiNetVariance', 'kpiVarianceRate'];
-    const labels = () => [customer, modelType].map(select => select.selectedOptions[0]?.textContent.trim() || '—');
+    const labels = () => [carmaker, modelType].map(select => select.selectedOptions[0]?.textContent.trim() || '—');
     const mode = () => form.querySelector('[name="dashboard_mode"]:checked').value;
     const dateString = date => date.toISOString().slice(0, 10);
     const monday = value => {
@@ -561,7 +561,7 @@ export function initDashboardPage() {
         return dateString(date);
     };
     const sunday = value => dateString(new Date(parseDate(monday(value)).getTime() + 6 * 86400000));
-    let active = {customer: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: ['Semua Customer', 'Semua Model Type']};
+    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: ['Semua CarMaker', 'Semua Model Type']};
     let options = {periods: [], months: []};
     let optionRequest = null;
     let summaryRequest = null;
@@ -575,7 +575,7 @@ export function initDashboardPage() {
     async function request(kind, scope, signal) {
         const url = new URL(page.dataset.dashboardUrl, location.href);
         url.searchParams.set('dashboard_data', kind);
-        if (scope.customer !== 'all') url.searchParams.set('customer_id', scope.customer);
+        if (scope.carmaker !== 'all') url.searchParams.set('customer_id', scope.carmaker);
         if (scope.modelType !== 'all') url.searchParams.set('model_id', scope.modelType);
         if (kind === 'summary') {
             url.searchParams.set('mode', scope.mode);
@@ -640,7 +640,7 @@ export function initDashboardPage() {
         optionRequest = controller;
         periodStatus.textContent = 'Memuat periode...';
         try {
-            const data = await request('periods', {customer: customer.value, modelType: modelType.value}, controller.signal);
+            const data = await request('periods', {carmaker: carmaker.value, modelType: modelType.value}, controller.signal);
             if (!draft || controller !== optionRequest) return;
             options = data;
             const last = data.periods[0];
@@ -659,7 +659,7 @@ export function initDashboardPage() {
     async function loadModels(preferred = {}) {
         cancelOptions();
         const sequence = ++modelSequence;
-        const loaded = await loader.load(customer.value, preferred.modelType || 'all');
+        const loaded = await loader.load(carmaker.value, preferred.modelType || 'all');
         if (draft && sequence === modelSequence && loaded) await loadOptions(preferred);
     }
 
@@ -751,24 +751,24 @@ export function initDashboardPage() {
         }
     }
 
-    initDashboardExport(page, () => ({customer: {select: customer, value: active.customer},
+    initDashboardExport(page, () => ({carmaker: {select: carmaker, value: active.carmaker},
         modelType: {value: active.modelType}, period: {select: start, value: active.start}}));
 
     get('openFilterModal').addEventListener('click', () => {
         draft = true;
-        customer.value = active.customer;
+        carmaker.value = active.carmaker;
         form.querySelector('[name="dashboard_mode"][value="' + active.mode + '"]').checked = true;
         changeMode();
         loadModels(active);
     });
-    customer.addEventListener('change', () => loadModels());
+    carmaker.addEventListener('change', () => loadModels());
     modelType.addEventListener('change', () => loadOptions());
     form.querySelectorAll('[name="dashboard_mode"]').forEach(input => input.addEventListener('change', changeMode));
     [start, end].forEach(input => input.addEventListener('change', validate));
     year.addEventListener('change', () => fillMonthNumbers());
     month.addEventListener('change', validate);
     get('resetDashboardFilter').addEventListener('click', () => {
-        customer.value = 'all';
+        carmaker.value = 'all';
         form.querySelector('[value="weekly"]').checked = true;
         changeMode();
         loadModels();
@@ -777,7 +777,7 @@ export function initDashboardPage() {
         event.preventDefault();
         validate();
         if (apply.disabled) return;
-        active = {customer: customer.value, modelType: modelType.value, mode: mode(),
+        active = {carmaker: carmaker.value, modelType: modelType.value, mode: mode(),
             start: start.value, end: end.value, month: year.value + '-' + month.value, labels: labels()};
         modal.close();
         loadSummary();

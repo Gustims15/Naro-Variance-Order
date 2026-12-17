@@ -1,13 +1,13 @@
 @extends('layouts.app')
 
-@section('title', 'Customer')
+@section('title', 'CarMaker')
 
 @section('content')
 @php
-    $canManage = auth()->user()->can(\App\Enums\Permission::ManageCustomers->value);
+    $canManage = auth()->user()->can(\App\Enums\Permission::ManageCarMakers->value);
 
-    $createErrors = $errors->getBag('createCustomer');
-    $editErrors = $errors->getBag('editCustomer');
+    $createErrors = $errors->getBag('createCarMaker');
+    $editErrors = $errors->getBag('editCarMaker');
 
     $recoveryMode = $editErrors->any()
         ? 'edit'
@@ -17,20 +17,20 @@
         ? $editErrors
         : $createErrors;
 
-    $recoveryCustomerId = $recoveryMode === 'edit'
+    $recoveryCarMakerId = $recoveryMode === 'edit'
         ? old('_customer_id')
         : null;
 
-    $recoveryCustomer = $canManage
+    $recoveryCarMaker = $canManage
         && $recoveryMode === 'edit'
-        && is_scalar($recoveryCustomerId)
-        ? $customers->getCollection()->first(
-            fn ($customer) => (string) $customer->Id === (string) $recoveryCustomerId
+        && is_scalar($recoveryCarMakerId)
+        ? $carmakers->getCollection()->first(
+            fn ($carmaker) => (string) $carmaker->Id === (string) $recoveryCarMakerId
         )
         : null;
 
     $canRecover = $recoveryMode === 'create'
-        || ($recoveryMode === 'edit' && $recoveryCustomer !== null);
+        || ($recoveryMode === 'edit' && $recoveryCarMaker !== null);
 
     $recoveryName = is_string(old('name'))
         ? old('name')
@@ -41,20 +41,20 @@
         : '';
 @endphp
 
-<div class="page-stack" id="customersPage">
+<div class="page-stack" id="carmakersPage">
 
-    <section class="card" aria-labelledby="customersTitle">
+    <section class="card" aria-labelledby="carmakersTitle">
 
         <header class="card-heading users-toolbar">
-            <h1 class="customers-title" id="customersTitle">
-                Daftar Customer
+            <h1 class="carmakers-title" id="carmakersTitle">
+                Daftar CarMaker
             </h1>
 
             @if ($canManage)
                 <button type="button"
                         class="btn btn-primary"
-                        data-open-modal="customerFormModal">
-                    Tambah Customer
+                        data-open-modal="carmakerFormModal">
+                    Tambah CarMaker
                 </button>
             @endif
         </header>
@@ -62,7 +62,7 @@
         <div class="card-body">
 
             @if (session('status'))
-                <div class="customer-alert customer-alert-success"
+                <div class="carmaker-alert carmaker-alert-success"
                      role="status">
                     {{ session('status') }}
                 </div>
@@ -74,7 +74,7 @@
                 foreach ($errors->getBags() as $bagName => $bag) {
                     if (
                         $canRecover
-                        && in_array($bagName, ['createCustomer', 'editCustomer'], true)
+                        && in_array($bagName, ['createCarMaker', 'editCarMaker'], true)
                     ) {
                         continue;
                     }
@@ -87,7 +87,7 @@
             @endphp
 
             @if (count($pageErrors) > 0)
-                <div class="customer-alert customer-alert-error"
+                <div class="carmaker-alert carmaker-alert-error"
                     role="alert">
 
                     @foreach ($pageErrors as $error)
@@ -96,28 +96,28 @@
 
                     @if ($recoveryMode === 'edit' && !$canRecover)
                         <p>
-                            Customer tidak tersedia pada halaman ini.
-                            Silakan cari dan buka kembali Customer terkait.
+                            CarMaker tidak tersedia pada halaman ini.
+                            Silakan cari dan buka kembali CarMaker terkait.
                         </p>
                     @endif
 
                 </div>
             @endif
             <form method="GET"
-                  action="{{ route('customers.index') }}"
+                  action="{{ route('carmakers.index') }}"
                   class="users-filters">
 
                 <input type="search"
                        class="form-control"
-                       id="customerSearch"
+                       id="carmakerSearch"
                        name="search"
                        value="{{ $search }}"
                        maxlength="150"
-                       placeholder="Cari customer..."
-                       aria-label="Cari customer">
+                       placeholder="Cari carmaker..."
+                       aria-label="Cari carmaker">
 
                 <select class="form-control"
-                        id="customerStatusFilter"
+                        id="carmakerStatusFilter"
                         name="status"
                         aria-label="Filter status">
 
@@ -140,7 +140,7 @@
                 </button>
 
                 @if ($search !== '' || $status !== '')
-                    <a href="{{ route('customers.index') }}"
+                    <a href="{{ route('carmakers.index') }}"
                        class="btn btn-secondary">
                         Reset
                     </a>
@@ -154,7 +154,7 @@
                     <thead>
                         <tr>
                             <th scope="col">No.</th>
-                            <th scope="col">Customer</th>
+                            <th scope="col">CarMaker</th>
                             <th scope="col">Status</th>
 
                             @if ($canManage)
@@ -165,22 +165,22 @@
 
                     <tbody>
 
-                        @forelse ($customers as $customer)
+                        @forelse ($carmakers as $carmaker)
 
                             <tr>
                                 <td>
-                                    {{ $customers->firstItem() + $loop->index }}
+                                    {{ $carmakers->firstItem() + $loop->index }}
                                 </td>
 
                                 <td>
-                                    {{ $customer->CustomerName }}
+                                    {{ $carmaker->CarMakerName }}
                                 </td>
 
                                 <td>
-                                    <span class="customer-status"
-                                          data-status="{{ $customer->IsActive ? 'active' : 'inactive' }}">
+                                    <span class="carmaker-status"
+                                          data-status="{{ $carmaker->IsActive ? 'active' : 'inactive' }}">
 
-                                        {{ $customer->IsActive ? 'Aktif' : 'Nonaktif' }}
+                                        {{ $carmaker->IsActive ? 'Aktif' : 'Nonaktif' }}
 
                                     </span>
                                 </td>
@@ -188,21 +188,21 @@
                                 @if ($canManage)
                                     <td>
                                         <button type="button" class="btn btn-secondary action-icon-btn"
-                                                popovertarget="customer-actions-{{ $customer->Id }}"
-                                                aria-label="Aksi untuk {{ $customer->CustomerName }}">
+                                                popovertarget="carmaker-actions-{{ $carmaker->Id }}"
+                                                aria-label="Aksi untuk {{ $carmaker->CarMakerName }}">
                                             <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
                                                 <circle cx="5" cy="12" r="1.75"/>
                                                 <circle cx="12" cy="12" r="1.75"/>
                                                 <circle cx="19" cy="12" r="1.75"/>
                                             </svg>
                                         </button>
-                                        <div class="action-popover" id="customer-actions-{{ $customer->Id }}" popover>
+                                        <div class="action-popover" id="carmaker-actions-{{ $carmaker->Id }}" popover>
 
                                             <button type="button"
-                                                    data-open-modal="customerFormModal"
-                                                    data-customer-name="{{ $customer->CustomerName }}"
-                                                    data-customer-status="{{ $customer->IsActive ? 'active' : 'inactive' }}"
-                                                    data-update-url="{{ route('customers.update', ['customer' => $customer] + $listQuery) }}">
+                                                    data-open-modal="carmakerFormModal"
+                                                    data-carmaker-name="{{ $carmaker->CarMakerName }}"
+                                                    data-carmaker-status="{{ $carmaker->IsActive ? 'active' : 'inactive' }}"
+                                                    data-update-url="{{ route('carmakers.update', ['carmaker' => $carmaker] + $listQuery) }}">
                                                 <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                                                     <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z"/>
                                                 </svg>
@@ -210,21 +210,21 @@
                                             </button>
 
                                             <button type="button"
-                                                    data-open-modal="customerConfirmModal"
-                                                    data-customer-name="{{ $customer->CustomerName }}"
-                                                    data-next-status="{{ $customer->IsActive ? 'inactive' : 'active' }}"
-                                                    data-confirm-url="{{ route('customers.status', ['customer' => $customer] + $listQuery) }}">
+                                                    data-open-modal="carmakerConfirmModal"
+                                                    data-carmaker-name="{{ $carmaker->CarMakerName }}"
+                                                    data-next-status="{{ $carmaker->IsActive ? 'inactive' : 'active' }}"
+                                                    data-confirm-url="{{ route('carmakers.status', ['carmaker' => $carmaker] + $listQuery) }}">
                                                 <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                                                     <circle cx="12" cy="12" r="8"/>
-                                                    <path d="{{ $customer->IsActive ? 'M8 12h8' : 'm8 12 3 3 5-6' }}"/>
+                                                    <path d="{{ $carmaker->IsActive ? 'M8 12h8' : 'm8 12 3 3 5-6' }}"/>
                                                 </svg>
-                                                {{ $customer->IsActive ? 'Nonaktifkan' : 'Aktifkan' }}
+                                                {{ $carmaker->IsActive ? 'Nonaktifkan' : 'Aktifkan' }}
                                             </button>
-                                            @can(\App\Enums\Permission::DeleteCustomers->value)
+                                            @can(\App\Enums\Permission::DeleteCarMakers->value)
                                                 <button type="button" class="action-popover-danger"
-                                                        data-open-modal="customerConfirmModal"
-                                                        data-customer-name="{{ $customer->CustomerName }}"
-                                                        data-confirm-url="{{ route('customers.destroy', ['customer' => $customer] + $listQuery) }}">
+                                                        data-open-modal="carmakerConfirmModal"
+                                                        data-carmaker-name="{{ $carmaker->CarMakerName }}"
+                                                        data-confirm-url="{{ route('carmakers.destroy', ['carmaker' => $carmaker] + $listQuery) }}">
                                                     <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                                                         <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 3v7m4-7v7"/>
                                                     </svg>
@@ -244,9 +244,9 @@
                                     class="empty-row">
 
                                     @if ($search !== '' || $status !== '')
-                                        Tidak ada Customer yang cocok.
+                                        Tidak ada CarMaker yang cocok.
                                     @else
-                                        Belum ada data Customer.
+                                        Belum ada data CarMaker.
                                     @endif
 
                                 </td>
@@ -256,20 +256,20 @@
                 </table>
             </div>
 
-            {{ $customers->onEachSide(1)->links('components.table-pagination', ['label' => 'Halaman daftar Customer']) }}
+            {{ $carmakers->onEachSide(1)->links('components.table-pagination', ['label' => 'Halaman daftar CarMaker']) }}
         </div>
     </section>
 
     @if ($canManage)
 
         <dialog class="modal"
-                id="customerFormModal"
-                aria-labelledby="customerFormTitle">
+                id="carmakerFormModal"
+                aria-labelledby="carmakerFormTitle">
 
             <header class="modal-header">
 
-                <h2 id="customerFormTitle">
-                    Tambah Customer
+                <h2 id="carmakerFormTitle">
+                    Tambah CarMaker
                 </h2>
 
                 <button type="button"
@@ -281,12 +281,12 @@
 
             </header>
 
-            <form id="customerForm"
+            <form id="carmakerForm"
                     method="POST"
-                    action="{{ route('customers.store') }}"
-                    data-store-url="{{ route('customers.store') }}"
+                    action="{{ route('carmakers.store') }}"
+                    data-store-url="{{ route('carmakers.store') }}"
                     data-recovery-mode="{{ $canRecover ? $recoveryMode : '' }}"
-                    data-recovery-update-url="{{ $recoveryCustomer ? route('customers.update', ['customer' => $recoveryCustomer] + $listQuery) : '' }}">
+                    data-recovery-update-url="{{ $recoveryCarMaker ? route('carmakers.update', ['carmaker' => $recoveryCarMaker] + $listQuery) : '' }}">
 
                 @csrf
 
@@ -299,24 +299,24 @@
 
                     <div class="field">
 
-                        <label for="customerName">
-                            Nama Customer
+                        <label for="carmakerName">
+                            Nama CarMaker
                         </label>
 
                        <input type="text"
-                                class="form-control {{ $canRecover && $formErrors->has('name') ? 'customer-input-invalid' : '' }}"
-                                id="customerName"
+                                class="form-control {{ $canRecover && $formErrors->has('name') ? 'carmaker-input-invalid' : '' }}"
+                                id="carmakerName"
                                 name="name"
                                 value="{{ $canRecover ? $recoveryName : '' }}"
                                 autocomplete="off"
                                 required
                                 maxlength="150"
                                 aria-invalid="{{ $canRecover && $formErrors->has('name') ? 'true' : 'false' }}"
-                                aria-describedby="customerNameError"
+                                aria-describedby="carmakerNameError"
                                 autofocus>
 
-                            <p class="customer-field-error"
-                            id="customerNameError"
+                            <p class="carmaker-field-error"
+                            id="carmakerNameError"
                             @if (!$canRecover || !$formErrors->has('name')) hidden @endif>
                                 {{ $canRecover ? $formErrors->first('name') : '' }}
                             </p>
@@ -324,15 +324,15 @@
 
                     <div class="field">
 
-                        <label for="customerStatus">
+                        <label for="carmakerStatus">
                             Status
                         </label>
 
-                        <select class="form-control {{ $canRecover && $formErrors->has('status') ? 'customer-input-invalid' : '' }}"
-                                id="customerStatus"
+                        <select class="form-control {{ $canRecover && $formErrors->has('status') ? 'carmaker-input-invalid' : '' }}"
+                                id="carmakerStatus"
                                 name="status"
                                 aria-invalid="{{ $canRecover && $formErrors->has('status') ? 'true' : 'false' }}"
-                                aria-describedby="customerStatusError"
+                                aria-describedby="carmakerStatusError"
                                 required>
 
                             <option value=""
@@ -353,8 +353,8 @@
 
                         </select>
 
-                        <p class="customer-field-error"
-                        id="customerStatusError"
+                        <p class="carmaker-field-error"
+                        id="carmakerStatusError"
                         @if (!$canRecover || !$formErrors->has('status')) hidden @endif>
                             {{ $canRecover ? $formErrors->first('status') : '' }}
                         </p>
@@ -378,14 +378,14 @@
         </dialog>
 
         <dialog class="modal"
-                id="customerConfirmModal"
-                aria-labelledby="customerConfirmTitle"
-                aria-describedby="customerConfirmMessage">
+                id="carmakerConfirmModal"
+                aria-labelledby="carmakerConfirmTitle"
+                aria-describedby="carmakerConfirmMessage">
 
             <header class="modal-header">
 
-                <h2 id="customerConfirmTitle">
-                    Ubah Status Customer
+                <h2 id="carmakerConfirmTitle">
+                    Ubah Status CarMaker
                 </h2>
 
                 <button type="button"
@@ -396,7 +396,7 @@
                 </button>
             </header>
 
-            <form id="customerConfirmForm" method="POST">
+            <form id="carmakerConfirmForm" method="POST">
 
                 @csrf
                 <input type="hidden" name="_method">
@@ -407,8 +407,8 @@
 
                 <div class="modal-body">
 
-                    <p id="customerConfirmMessage">
-                        Konfirmasi perubahan status Customer.
+                    <p id="carmakerConfirmMessage">
+                        Konfirmasi perubahan status CarMaker.
                     </p>
 
                 </div>

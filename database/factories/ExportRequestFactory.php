@@ -2,7 +2,7 @@
 
 namespace Database\Factories;
 
-use App\Models\Customer;
+use App\Models\CarMaker;
 use App\Models\ExportRequest;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -15,7 +15,7 @@ class ExportRequestFactory extends Factory
     {
         return [
             'UserId' => User::factory(),
-            'CustomerId' => Customer::factory(),
+            'CarMakerId' => CarMaker::factory(),
             'ReportType' => 'VARIANCE',
             'Status' => 'QUEUED',
             'RegisterUser' => 'bf-fixture',

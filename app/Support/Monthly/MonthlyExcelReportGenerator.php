@@ -156,7 +156,7 @@ final class MonthlyExcelReportGenerator
         $snapshots = [];
         foreach ($data['snapshots'] as $snapshot) {
             $scope = $snapshot['customer_id'].':'.$snapshot['model_type_id'];
-            $models[$scope] ??= ['name' => $snapshot['model_type'], 'customer' => $snapshot['customer_name'], 'months' => [], 'unknown' => []];
+            $models[$scope] ??= ['name' => $snapshot['model_type'], 'carmaker' => $snapshot['customer_name'], 'months' => [], 'unknown' => []];
             $snapshots[$scope][$snapshot['snapshot_version_id']] = $snapshot;
         }
         foreach ($data['monthly_summary'] as $summary) {
@@ -213,7 +213,7 @@ final class MonthlyExcelReportGenerator
             $sheet->mergeCells('A1:G1');
             $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(18);
             $sheet->getRowDimension(1)->setRowHeight(32);
-            $this->writeText($sheet, 'A2', 'Customer: '.$model['customer'].' — Model: '.$model['name']);
+            $this->writeText($sheet, 'A2', 'CarMaker: '.$model['carmaker'].' — Model: '.$model['name']);
             $sheet->mergeCells('A2:G2');
             $sheet->mergeCells('A3:G3');
             ksort($model['months']);
@@ -616,7 +616,7 @@ final class MonthlyExcelReportGenerator
         $row += 3;
 
         // All lanes, totals, metadata and endpoint comparisons are complete.
-        // Each detail index belongs to exactly one customer/model/month/product.
+        // Each detail index belongs to exactly one carmaker/model/month/product.
         foreach ($versions as $indexes) {
             foreach ($indexes as $i) {
                 unset($details[$i]);

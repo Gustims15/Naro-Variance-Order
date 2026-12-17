@@ -24,7 +24,7 @@
         @method('PUT')
         <div class="modal-body review-modal-body user-form-body">
             @if ($reopen)
-                <div class="customer-alert customer-alert-error" role="alert">
+                <div class="carmaker-alert carmaker-alert-error" role="alert">
                     <ul class="users-errors">
                         @foreach ($errors->editUser->all() as $error)
                             <li>{{ $error }}</li>

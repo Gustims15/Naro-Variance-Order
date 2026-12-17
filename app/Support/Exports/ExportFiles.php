@@ -29,7 +29,7 @@ final class ExportFiles
 
     public static function path(string $relative): string
     {
-        if (preg_match('~\Aexports/(?:customer-\d+-[a-f0-9]{32}\.xlsx|monthly-[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-batch-[a-f0-9]{32}\.zip)\z~D', $relative) !== 1) {
+        if (preg_match('~\Aexports/(?:(?:customer|carmaker)-\d+-[a-f0-9]{32}\.xlsx|monthly-[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-batch-[a-f0-9]{32}\.zip)\z~D', $relative) !== 1) {
             throw new RuntimeException('Invalid export artifact path.');
         }
 
@@ -80,9 +80,9 @@ final class ExportFiles
             }
             $opened = true;
             foreach ($requests as $request) {
-                $entry = ($isMonthly ? 'Monthly-Customer-' : 'Customer-').$request->CustomerId.'.xlsx';
+                $entry = ($isMonthly ? 'Monthly-CarMaker-' : 'CarMaker-').$request->CarMakerId.'.xlsx';
                 if (! $zip->addFile(self::path($request->FilePath), $entry)) {
-                    throw new RuntimeException('Could not add customer workbook.');
+                    throw new RuntimeException('Could not add carmaker workbook.');
                 }
                 $zip->setCompressionName($entry, ZipArchive::CM_STORE);
             }

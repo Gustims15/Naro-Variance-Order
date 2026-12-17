@@ -39,16 +39,16 @@ final class ExportManifest
         return DB::transaction(function () use ($actor, $filter): array {
 
             CvVersionLock::acquire(DB::connection(), true);
-            $customers = DB::table('dbo.Customers as c')
-                ->whereIn('c.Id', ExportScope::identities($filter->values)->select('v.CustomerId'));
-            $customers = $customers->orderBy('c.Id')->get(['c.Id', 'c.CustomerName']);
-            foreach ($customers as $customer) {
-                VarianceLock::acquire((int) $customer->Id);
+            $carmakers = DB::table('dbo.CarMakers as c')
+                ->whereIn('c.Id', ExportScope::identities($filter->values)->select('v.CarMakerId'));
+            $carmakers = $carmakers->orderBy('c.Id')->get(['c.Id', 'c.CarMakerName']);
+            foreach ($carmakers as $carmaker) {
+                VarianceLock::acquire((int) $carmaker->Id);
             }
 
             $eligible = ExportScope::identities($filter->values)
-                ->whereIntegerInRaw('v.CustomerId', $customers->pluck('Id')->all())->distinct()->pluck('v.CustomerId');
-            $customers = $customers->whereIn('Id', $eligible)->values();
+                ->whereIntegerInRaw('v.CarMakerId', $carmakers->pluck('Id')->all())->distinct()->pluck('v.CarMakerId');
+            $carmakers = $carmakers->whereIn('Id', $eligible)->values();
             $actor = User::query()->lockForUpdate()->findOrFail($actor->Id);
             $filter->authorize($actor);
             $batchId = (string) Str::uuid();
@@ -57,18 +57,18 @@ final class ExportManifest
                 ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
                 ->where('v.IsActive', true)->where('v.IsDeleted', false)
                 ->where('b.IsDeleted', false)->where('b.Status', 'COMPLETED')
-                ->whereRaw('v.CustomerId IN (SELECT value FROM OPENJSON(?))', [json_encode($customers->pluck('Id')->all(), JSON_THROW_ON_ERROR)])
+                ->whereRaw('v.CarMakerId IN (SELECT value FROM OPENJSON(?))', [json_encode($carmakers->pluck('Id')->all(), JSON_THROW_ON_ERROR)])
                 ->leftJoin('dbo.VarianceRuns as r', function ($join): void {
                     $join->on('r.LatestVersionId', '=', 'v.Id')->where('r.IsCurrent', true);
                 })
 
                 ->where('s.SnapshotDate', '<=', $filter->values['end_date'])
-                ->orderBy('s.SnapshotDate')->get(['v.CustomerId', 'v.Id as SnapshotVersionId', 'v.CvVersionId',
+                ->orderBy('s.SnapshotDate')->get(['v.CarMakerId', 'v.Id as SnapshotVersionId', 'v.CvVersionId',
                     's.Id as SnapshotId', 's.SnapshotDate', 'v.ActualUntilDate', 'r.Id as VarianceRunId',
-                    'r.PreviousVersionId', 'r.Status', 'r.AlgorithmVersion', 'r.ActualUntilDate as RunBoundary'])->groupBy('CustomerId');
+                    'r.PreviousVersionId', 'r.Status', 'r.AlgorithmVersion', 'r.ActualUntilDate as RunBoundary'])->groupBy('CarMakerId');
             $sources = [];
-            foreach ($customers as $customer) {
-                $snapshots = $versions->get($customer->Id, collect());
+            foreach ($carmakers as $carmaker) {
+                $snapshots = $versions->get($carmaker->Id, collect());
                 if (! $snapshots->contains(static fn ($snapshot): bool => $snapshot->SnapshotDate >= $filter->values['start_date'])) {
                     continue;
                 }
@@ -92,7 +92,7 @@ final class ExportManifest
                     }
                     $previousVersion = (int) $snapshot->SnapshotVersionId;
                 }
-                $sources[] = [$customer, $snapshots->map(static fn ($snapshot): array => [
+                $sources[] = [$carmaker, $snapshots->map(static fn ($snapshot): array => [
                     'IsOutput' => $snapshot->SnapshotDate >= $filter->values['start_date'],
                     'SnapshotVersionId' => (int) $snapshot->SnapshotVersionId,
                     'CvVersionId' => $snapshot->CvVersionId === null ? null : (int) $snapshot->CvVersionId,
@@ -112,14 +112,14 @@ final class ExportManifest
 
             return $this->audit->runWithContext(new AuditContext($actor->User), function () use ($sources, $actor, $filter, $batchId): array {
                 $requests = [];
-                foreach ($sources as [$customer, $snapshots]) {
+                foreach ($sources as [$carmaker, $snapshots]) {
                     $request = new ExportRequest;
                     $request->forceFill([
-                        'UserId' => $actor->Id, 'CustomerId' => $customer->Id,
+                        'UserId' => $actor->Id, 'CarMakerId' => $carmaker->Id,
                         'ReportType' => self::REPORT_TYPE, 'Status' => 'QUEUED',
-                        'FilterParameters' => [...$filter->values, 'customer_ids' => [(int) $customer->Id], 'BatchId' => $batchId],
+                        'FilterParameters' => [...$filter->values, 'customer_ids' => [(int) $carmaker->Id], 'BatchId' => $batchId],
                         'SourceReferences' => ['ManifestVersion' => self::VERSION, 'BatchId' => $batchId, 'BatchCustomerCount' => count($sources),
-                            'CustomerName' => $customer->CustomerName, 'Snapshots' => $snapshots],
+                            'CustomerName' => $carmaker->CarMakerName, 'Snapshots' => $snapshots],
                     ])->saveOrFail();
                     $requests[] = $request;
                 }
@@ -139,17 +139,17 @@ final class ExportManifest
 
         return DB::transaction(function () use ($actor, $filter): array {
             CvVersionLock::acquire(DB::connection(), true);
-            $candidateCustomerIds = $this->monthlyMatchingRows($filter->values)
-                ->select('v.CustomerId')->distinct()->orderBy('v.CustomerId')
-                ->pluck('v.CustomerId')->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
-            foreach ($candidateCustomerIds as $customerId) {
-                VarianceLock::acquire($customerId);
+            $candidateCarMakerIds = $this->monthlyMatchingRows($filter->values)
+                ->select('v.CarMakerId')->distinct()->orderBy('v.CarMakerId')
+                ->pluck('v.CarMakerId')->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
+            foreach ($candidateCarMakerIds as $carmakerId) {
+                VarianceLock::acquire($carmakerId);
             }
 
             $actor = User::query()->lockForUpdate()->findOrFail($actor->Id);
             $filter->authorize($actor);
-            $availableRows = $this->monthlyMatchingRows($filter->values, $candidateCustomerIds)->get();
-            $availableCustomerIds = $availableRows->pluck('CustomerId')
+            $availableRows = $this->monthlyMatchingRows($filter->values, $candidateCarMakerIds)->get();
+            $availableCarMakerIds = $availableRows->pluck('CarMakerId')
                 ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
             $availableModelIds = $availableRows->pluck('ModelId')
                 ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
@@ -159,37 +159,37 @@ final class ExportManifest
                 ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
 
             $this->rejectUnavailableSelections($filter->values, [
-                'customer_ids' => $availableCustomerIds,
+                'customer_ids' => $availableCarMakerIds,
                 'model_ids' => $availableModelIds,
                 'families' => $availableFamilies,
                 'cv_ids' => $availableCvIds,
             ]);
             $matchingRows = $filter->values['cv_ids'] === []
                 ? $availableRows
-                : $this->monthlyMatchingRows($filter->values, $candidateCustomerIds, true)->get();
+                : $this->monthlyMatchingRows($filter->values, $candidateCarMakerIds, true)->get();
             if ($matchingRows->isEmpty()) {
                 throw ValidationException::withMessages([
                     'export' => 'Tidak ada data order TIME CHART sesuai filter pada snapshot aktif completed.',
                 ]);
             }
 
-            $customerIds = $filter->values['customer_ids'] !== []
+            $carmakerIds = $filter->values['customer_ids'] !== []
                 ? $filter->values['customer_ids']
-                : $availableCustomerIds;
-            $customers = DB::table('dbo.Customers')->whereIntegerInRaw('Id', $customerIds)
-                ->orderBy('Id')->get(['Id', 'CustomerName']);
+                : $availableCarMakerIds;
+            $carmakers = DB::table('dbo.CarMakers')->whereIntegerInRaw('Id', $carmakerIds)
+                ->orderBy('Id')->get(['Id', 'CarMakerName']);
             $year = (int) substr($filter->values['start_period'], 0, 4);
             $month = (int) substr($filter->values['start_period'], 5, 2);
             $periodStart = sprintf('%04d-%02d-01', $year, $month);
             $periodEnd = CarbonImmutable::createFromFormat('!Y-m', $filter->values['start_period'])
                 ->endOfMonth()->format('Y-m-d');
             $sources = [];
-            foreach ($customers as $customer) {
-                $snapshots = $this->monthlySnapshotVersions((int) $customer->Id, $filter->values, $year, $month, $periodStart, $periodEnd);
+            foreach ($carmakers as $carmaker) {
+                $snapshots = $this->monthlySnapshotVersions((int) $carmaker->Id, $filter->values, $year, $month, $periodStart, $periodEnd);
                 if ($snapshots->isEmpty()) {
                     continue;
                 }
-                $sources[] = [$customer, $snapshots->map(static fn ($snapshot): array => [
+                $sources[] = [$carmaker, $snapshots->map(static fn ($snapshot): array => [
                     'SnapshotVersionId' => (int) $snapshot->SnapshotVersionId,
                     'CvVersionId' => $snapshot->CvVersionId === null ? null : (int) $snapshot->CvVersionId,
                     'SnapshotDate' => $snapshot->SnapshotDate,
@@ -216,16 +216,16 @@ final class ExportManifest
                 $month,
             ): array {
                 $requests = [];
-                foreach ($sources as [$customer, $snapshots]) {
+                foreach ($sources as [$carmaker, $snapshots]) {
                     $request = new ExportRequest;
                     $request->forceFill([
                         'UserId' => $actor->Id,
-                        'CustomerId' => $customer->Id,
+                        'CarMakerId' => $carmaker->Id,
                         'ReportType' => self::REPORT_TYPE,
                         'Status' => 'QUEUED',
                         'FilterParameters' => [
                             ...$filter->values,
-                            'customer_ids' => [(int) $customer->Id],
+                            'customer_ids' => [(int) $carmaker->Id],
                             'report_period' => 'monthly',
                             'time_chart_year' => $year,
                             'time_chart_month' => $month,
@@ -235,7 +235,7 @@ final class ExportManifest
                             'ManifestVersion' => self::VERSION,
                             'BatchId' => $batchId,
                             'BatchCustomerCount' => count($sources),
-                            'CustomerName' => $customer->CustomerName,
+                            'CustomerName' => $carmaker->CarMakerName,
                             'Snapshots' => $snapshots,
                         ],
                     ])->saveOrFail();
@@ -249,14 +249,14 @@ final class ExportManifest
 
     private function monthlyMatchingRows(
         array $filters,
-        array $candidateCustomerIds = [],
+        array $candidateCarMakerIds = [],
         bool $applyCvFilter = false,
     ): Builder {
-        $query = MonthlyReportDataProvider::monthlyOrderRows($filters, $candidateCustomerIds);
+        $query = MonthlyReportDataProvider::monthlyOrderRows($filters, $candidateCarMakerIds);
 
         $query->leftJoinSub(
             MonthlyReportDataProvider::strictMappings(
-                $candidateCustomerIds !== [] ? $candidateCustomerIds : $filters['customer_ids'],
+                $candidateCarMakerIds !== [] ? $candidateCarMakerIds : $filters['customer_ids'],
             ),
             'strict_cv',
             function ($join): void {
@@ -270,7 +270,7 @@ final class ExportManifest
         }
 
         return $query->distinct()->select([
-            'v.CustomerId as CustomerId',
+            'v.CarMakerId as CarMakerId',
             'worksheet.CarModelId as ModelId',
             'p.Family',
             DB::raw('CASE WHEN strict_cv.CvMappingCount = 1 THEN strict_cv.CvId ELSE NULL END as CvId'),
@@ -278,7 +278,7 @@ final class ExportManifest
     }
 
     private function monthlySnapshotVersions(
-        int $customerId,
+        int $carmakerId,
         array $filters,
         int $year,
         int $month,
@@ -290,7 +290,7 @@ final class ExportManifest
             ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'worksheet.SnapshotVersionId')
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
-            ->where('v.CustomerId', $customerId)
+            ->where('v.CarMakerId', $carmakerId)
             ->where('v.IsActive', true)
             ->where('v.IsDeleted', false)
             ->where('b.IsDeleted', false)
