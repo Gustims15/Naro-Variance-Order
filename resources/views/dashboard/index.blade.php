@@ -68,7 +68,7 @@
         <article class="card dashboard-chart-card">
             <header class="dashboard-chart-header">
                 <h2>Actual vs Forecast</h2>
-                <span class="dashboard-chart-tag">Qty sebanding per SR Issue Date · forecast sebelum aktual</span>
+                <span class="dashboard-chart-tag">Qty per SR Issue Date · sesuai ketersediaan data</span>
             </header>
             <div class="dashboard-chart-body" id="actualForecastChart">Memuat data...</div>
         </article>

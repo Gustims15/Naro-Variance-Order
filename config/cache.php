@@ -53,6 +53,12 @@ return [
             'lock_path' => storage_path('framework/cache/locks'),
         ],
 
+        'dashboard' => [
+            'driver' => 'file',
+            'path' => storage_path('framework/cache/dashboard/data'),
+            'lock_path' => storage_path('framework/cache/dashboard/locks'),
+        ],
+
         'storage' => [
             'driver' => 'storage',
             'disk' => env('CACHE_STORAGE_DISK'),

@@ -5,6 +5,7 @@ namespace App\Support\Monthly;
 use App\Models\User;
 use App\Support\Exports\ExcelReportNumbers;
 use App\Support\Exports\ExportRejected;
+use App\Support\Exports\HistoricalOrderHighlight;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Facades\Log;
@@ -200,8 +201,8 @@ final class MonthlyExcelReportGenerator
             foreach ($model['months'] as $section) {
                 $lastDataColumn = max($lastDataColumn, 8 + count($section['columns'] ?? []));
             }
-            if ($lastDataColumn >= 16384) {
-                throw new ExportRejected('Monthly Report exceeds Excel column capacity for audit metadata.');
+            if ($lastDataColumn + 3 > 16384) {
+                throw new ExportRejected('Monthly Report exceeds Excel column capacity for summary and audit metadata.');
             }
             $this->metadataColumn = Coordinate::stringFromColumnIndex($lastDataColumn + 1);
             $sheet->getColumnDimension($this->metadataColumn)->setVisible(false);
@@ -225,12 +226,18 @@ final class MonthlyExcelReportGenerator
             $freeze = null;
             ksort($model['months']);
             foreach ($model['months'] as $month => $section) {
-                $this->writeMonth($sheet, $row, $month, $section, $snapshots[$scope], $data['monthly_order_details'], $freeze);
+                $this->writeMonth(
+                    $sheet, $row, $month, $section, $snapshots[$scope], $data['monthly_order_details'], $freeze,
+                    $data['product_import_order'][$scope.':'.$month] ?? [],
+                );
             }
             if ($model['unknown'] !== []) {
                 $sheet->getColumnDimension('F')->setVisible(true);
                 $this->writeUnknown($sheet, $row, $model['unknown'], $data['data_validation']['unassigned_order_details']);
             }
+            // Excel row heights are shared across all columns. Resolve summary
+            // formatting only after the main report has set its row heights.
+            $this->writeMonthlySummary($sheet, $model['months'], $lastDataColumn + 2);
             if ($freeze !== null) {
                 $sheet->freezePane($freeze);
             }
@@ -239,6 +246,159 @@ final class MonthlyExcelReportGenerator
         }
         if ($book->getSheetCount() === 0) {
             throw new ExportRejected('No Monthly Report detail matches the filters.');
+        }
+    }
+
+    /**
+     * Compact summary at the top right of each model worksheet.
+     * Positioned beyond the widest detail section and hidden audit column.
+     */
+    private function writeMonthlySummary(Worksheet $sheet, array $months, int $startColumn): void
+    {
+        if ($months === []) {
+            return;
+        }
+        $labelColumn = Coordinate::stringFromColumnIndex($startColumn);
+        $valueColumn = Coordinate::stringFromColumnIndex($startColumn + 1);
+        $this->setWidths($sheet, [$labelColumn => 27, $valueColumn => 23]);
+
+        // Title on row 5, summary header on row 6 alongside the detail header.
+        $row = 5;
+        foreach ($months as $month => $section) {
+            $summary = $section['summary'] ?? [];
+            $totals = $summary['snapshot_totals'] ?? [];
+            $this->assertRow($row + count($totals) + 12);
+            $titleRange = $labelColumn.$row.':'.$valueColumn.$row;
+            $sheet->mergeCells($titleRange);
+            $this->writeText($sheet, $labelColumn.$row, 'SUMMARY - '.$this->monthLabel($month));
+            $sheet->getStyle($titleRange)->applyFromArray([
+                'font' => ['bold' => true, 'size' => 12, 'color' => ['rgb' => '24476A']],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DDEBF7']],
+                'alignment' => ['horizontal' => Alignment::HORIZONTAL_LEFT, 'vertical' => Alignment::VERTICAL_CENTER, 'indent' => 1],
+            ]);
+            $row++;
+            $headerRow = $row;
+            $this->writeText($sheet, $labelColumn.$row, 'SR ISSUE DATE');
+            $this->writeText($sheet, $valueColumn.$row, 'QTY Bulanan');
+            $this->styleSummaryHeader($sheet, $labelColumn.$row.':'.$valueColumn.$row);
+            // The requested labels are display aliases; retain source semantics.
+            $this->writeAuditMetadata($sheet, $labelColumn.$row, 'SR ISSUE DATE pada summary menggunakan Snapshot Date.');
+            $this->writeAuditMetadata($sheet, $valueColumn.$row, 'QTY Bulanan pada summary menggunakan subtotal Qty valid sesuai filter.');
+            $row++;
+            $firstDataRow = $row;
+
+            $dateCounts = array_count_values(array_map(
+                static fn (array $snapshot): string => (string) ($snapshot['snapshot_date'] ?? ''),
+                $totals,
+            ));
+            $incomplete = false;
+            foreach ($totals as $snapshot) {
+                $dateValue = (string) ($snapshot['snapshot_date'] ?? '');
+                $label = $dateValue === '' ? '-' : (new DateTimeImmutable($dateValue))->format('d/m/Y');
+                if ($dateCounts[$dateValue] > 1) {
+                    $label .= ' (#'.$snapshot['snapshot_version_id'].')';
+                }
+                if ($snapshot['coverage_status'] !== 'VERIFIED_COMPLETE') {
+                    $label .= ' *';
+                    $incomplete = true;
+                }
+                if ($dateValue !== '' && $dateCounts[$dateValue] === 1 && $snapshot['coverage_status'] === 'VERIFIED_COMPLETE') {
+                    // Store ordinary dates as Excel dates instead of strings.
+                    $this->writeDate($sheet, $labelColumn.$row, $dateValue);
+                } else {
+                    $this->writeText($sheet, $labelColumn.$row, $label);
+                }
+                $this->writeSummaryValue($sheet, $valueColumn.$row, $snapshot['valid_qty']);
+                if ($snapshot['snapshot_version_id'] === ($summary['latest_snapshot_version_id'] ?? null)) {
+                    $sheet->getStyle($labelColumn.$row.':'.$valueColumn.$row)->applyFromArray([
+                        'font' => ['bold' => true],
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'EAF1F8']],
+                    ]);
+                }
+                $row++;
+            }
+            if ($totals === []) {
+                $this->writeText($sheet, $labelColumn.$row++, 'Tidak ada snapshot');
+            }
+            // Keep the existing comparison cohort and arithmetic unchanged.
+            $initial = $latest = $delta = null;
+            foreach ($section['products'] ?? [] as $product) {
+                $change = $product['change'] ?? [];
+                if (($change['comparison_status'] ?? null) !== 'COMPARABLE') {
+                    continue;
+                }
+                $initial = MonthlyDecimal::add($initial ?? '0', $change['initial_qty']);
+                $latest = MonthlyDecimal::add($latest ?? '0', $change['latest_qty']);
+                $delta = MonthlyDecimal::add($delta ?? '0', $change['variance_qty']);
+            }
+            $sheet->getStyle($labelColumn.$row.':'.$valueColumn.$row)->getBorders()
+                ->getTop()->setBorderStyle(Border::BORDER_MEDIUM)->getColor()->setRGB('819BB1');
+            // Preserve the calculation basis in hidden audit metadata without
+            // showing an additional section heading.
+            $this->writeAuditMetadata($sheet, $labelColumn.$row, 'Qty awal/akhir, selisih dan persentase hanya dari produk COMPARABLE.');
+            $percentage = $delta === null || $initial === null ? null : MonthlyDecimal::percentage($delta, $initial);
+            foreach ([
+                ['Qty Awal', $initial, false],
+                ['Qty Akhir', $latest, false],
+                ['Selisih', $delta, false],
+                ['Persentase Selisih', $percentage, true],
+            ] as [$label, $value, $isPercentage]) {
+                $this->writeText($sheet, $labelColumn.$row, $label);
+                $this->writeSummaryValue($sheet, $valueColumn.$row, $value, $isPercentage);
+                if ($label === 'Selisih' || $isPercentage) {
+                    $sheet->getStyle($labelColumn.$row.':'.$valueColumn.$row)->applyFromArray([
+                        'font' => ['bold' => true],
+                        'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'E7E6E6']],
+                    ]);
+                }
+                $row++;
+            }
+            // Uniform height across all summary data rows, while preserving
+            // any taller row required by the report on the left.
+            $lastDataRow = $row - 1;
+            $height = 22.0;
+            for ($r = $firstDataRow; $r <= $lastDataRow; $r++) {
+                $height = max($height, $sheet->getRowDimension($r)->getRowHeight());
+            }
+            for ($r = $firstDataRow; $r <= $lastDataRow; $r++) {
+                $sheet->getRowDimension($r)->setRowHeight($height);
+            }
+            $sheet->getStyle($labelColumn.$headerRow.':'.$labelColumn.$lastDataRow)->getAlignment()
+                ->setHorizontal(Alignment::HORIZONTAL_LEFT)->setVertical(Alignment::VERTICAL_CENTER)->setIndent(1);
+            $sheet->getStyle($valueColumn.$headerRow.':'.$valueColumn.$lastDataRow)->getAlignment()
+                ->setHorizontal(Alignment::HORIZONTAL_RIGHT)->setVertical(Alignment::VERTICAL_CENTER)->setIndent(1);
+            $sheet->getStyle($labelColumn.$firstDataRow.':'.$valueColumn.$lastDataRow)->getFont()->setSize(11);
+
+            if ($incomplete) {
+                $noteRange = $labelColumn.$row.':'.$valueColumn.$row;
+                $sheet->mergeCells($noteRange);
+                $this->writeText($sheet, $labelColumn.$row, '* Cakupan bulan belum lengkap / terverifikasi.');
+                $sheet->getStyle($noteRange)->getFont()->setSize(9)->getColor()->setRGB('666666');
+                $sheet->getStyle($noteRange)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setIndent(1);
+                $row++;
+            }
+            $row++;
+        }
+    }
+
+    private function styleSummaryHeader(Worksheet $sheet, string $range): void
+    {
+        $sheet->getStyle($range)->applyFromArray([
+            'font' => ['bold' => true],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DDEBF7']],
+            'alignment' => ['vertical' => Alignment::VERTICAL_CENTER],
+            'borders' => ['bottom' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => 'A6B6C5']]],
+        ]);
+    }
+
+    private function writeSummaryValue(Worksheet $sheet, string $address, ?string $value, bool $percentage = false): void
+    {
+        if ($value === null) {
+            $this->writeText($sheet, $address, 'N/A');
+        } elseif ($percentage) {
+            $this->writePercentage($sheet, $address, $value);
+        } else {
+            $this->writeNumber($sheet, $address, $value);
         }
     }
 
@@ -266,7 +426,7 @@ final class MonthlyExcelReportGenerator
         return $title;
     }
 
-    private function writeMonth(Worksheet $sheet, int &$row, string $month, array $section, array $snapshots, array &$details, ?string &$freeze): void
+    private function writeMonth(Worksheet $sheet, int &$row, string $month, array $section, array $snapshots, array &$details, ?string &$freeze, array $importOrder): void
     {
         $summary = $section['summary'] ?? [];
         $periods = $section['columns'] ?? [];
@@ -312,7 +472,7 @@ final class MonthlyExcelReportGenerator
         $row = $header + 1;
         $freeze ??= 'H'.$row;
         $products = $section['products'] ?? [];
-        ksort($products, SORT_NATURAL);
+        MonthlyProductOrder::sort($products, $importOrder);
         foreach ($products as $productKey => $product) {
             $this->writeProduct($sheet, $row, substr($productKey, 2), $product, $columns, $totalColumn, $snapshots, $details, ($summary['comparison_available'] ?? false) ? $baseline : null, ($summary['comparison_available'] ?? false) ? $latest : null);
         }
@@ -327,14 +487,17 @@ final class MonthlyExcelReportGenerator
         $identityRuns = [];
         $baselineValues = [];
         $latestValues = [];
+        $previousPeriods = [];
         foreach ($versions as $version => $indexes) {
             $lanes = [];
             $occurrences = [];
+            $currentPeriods = [];
             $total = '0';
             $validTotal = true;
             foreach ($indexes as $i) {
                 $d = $details[$i];
                 $key = $this->periodKey($d[8], $d[14], $d[15]);
+                HistoricalOrderHighlight::record($currentPeriods, $key, $d[14], $d[16], $d[17]);
                 $identity = json_encode([$d[10],$d[12],$d[13],$d[20]], JSON_THROW_ON_ERROR);
                 $lane = $occurrences[$identity][$key] ?? 0;
                 $occurrences[$identity][$key] = $lane + 1;
@@ -371,12 +534,21 @@ final class MonthlyExcelReportGenerator
                         $v = $details[$i];
                         $col = $columns[$key];
                         $actual = $snapshots[$version]['actual_until_date'] ?? null;
-                        $color = $actual === null ? 'E7E6E6' : ($actual === $v[14] ? '9DC3E6' : null);
+                        $color = HistoricalOrderHighlight::baseFill($v[14], $actual);
+                        $previous = HistoricalOrderHighlight::previous($currentPeriods, $previousPeriods, $key, $v[14], $actual);
                         foreach ([0=>16,1=>17] as $offset=>$field) {
                             if ($v[$field] !== null) {
                                 $address = $col.($row+$offset);
-                                $this->writeNumber($sheet,$address,$v[$field]);
-                                if ($color !== null) $this->styleCell($sheet,$address,'actual-'.$color,['fill'=>['fillType'=>Fill::FILL_SOLID,'startColor'=>['rgb'=>$color]]]);
+                                $changed = HistoricalOrderHighlight::changed($v[$field], $previous[$offset]);
+                                $this->writeNumber($sheet, $address, $v[$field], black: $changed);
+                                $fill = $changed ? HistoricalOrderHighlight::REVISED_FILL : $color;
+                                if ($fill !== null) {
+                                    $attributes = ['fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $fill]]];
+                                    if ($changed) {
+                                        $attributes['font'] = ['color' => ['rgb' => '000000']];
+                                    }
+                                    $this->styleCell($sheet, $address, 'actual-'.$fill, $attributes);
+                                }
                             }
                         }
                         if (!in_array($v[19], ['BASELINE','COMPARABLE','NO_COMPARATOR'], true) || ($v[16] === null && $v[17] === null)) {
@@ -398,6 +570,7 @@ final class MonthlyExcelReportGenerator
                     if ($this->writtenRows % 500 === 0) $this->memoryGuard();
                 }
             }
+            $previousPeriods = $currentPeriods;
         }
         foreach ($identityRuns as $col=>$runs) {
             foreach ($runs as $run) {
@@ -496,13 +669,16 @@ final class MonthlyExcelReportGenerator
         }
     }
 
-    private function writeNumber(Worksheet $sheet, string $address, string $value, ?string $format = null): void
+    private function writeNumber(Worksheet $sheet, string $address, string $value, ?string $format = null, bool $black = false): void
     {
         $cell = ExcelReportNumbers::write($sheet, $address, $value);
         if ($cell === null) {
             return;
         }
         $format ??= preg_match('/\.[0-9]*[1-9]/', $value) ? self::QUANTITY_FORMAT : '#,##0;[Red]-#,##0;0';
+        if ($black) {
+            $format = str_replace('[Red]', '', $format);
+        }
         $this->styleCell($sheet, $cell->getCoordinate(), 'number-'.$format, [
             'numberFormat' => ['formatCode' => $format],
         ]);

@@ -14,6 +14,14 @@ use LogicException;
 final class ExportDataProvider
 {
     private int $queryNanoseconds = 0;
+    private array $outputSnapshots = [];
+
+    /** The pinned output range, including snapshots with no matching product rows. */
+    public function outputSnapshots(): array
+    {
+        return $this->outputSnapshots;
+    }
+
 
     public function queryNanoseconds(): int
     {
@@ -26,6 +34,7 @@ final class ExportDataProvider
     public function batches(User $actor, int $requestId, int $batchSize = 500, bool $reportOnly = false): Generator
     {
         $this->queryNanoseconds = 0;
+        $this->outputSnapshots = [];
         if ($batchSize < 1 || $batchSize > 2000) {
             throw new LogicException('Export batch size must be between 1 and 2000.');
         }
@@ -51,6 +60,11 @@ final class ExportDataProvider
                 throw new LogicException('Export variance algorithm is obsolete.');
             }
         }
+
+        $this->outputSnapshots = array_values(array_filter(
+            $manifest['Snapshots'],
+            static fn (array $snapshot): bool => ! empty($snapshot['IsOutput']),
+        ));
 
         $bindings = [json_encode($manifest['Snapshots'], JSON_THROW_ON_ERROR), (int) $request->CustomerId,
             json_encode($filter->values['model_ids'], JSON_THROW_ON_ERROR),

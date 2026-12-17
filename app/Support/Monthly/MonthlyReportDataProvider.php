@@ -72,7 +72,7 @@ final class MonthlyReportDataProvider
         $filter = MonthlyReportFilter::fromArray($input);
         $filter->authorize($actor);
 
-        return $this->aggregateValidated($filter);
+        return $this->aggregateValidated($filter, includeExportMetadata: true);
     }
 
     // Read-only dashboard entry point. Never accept export-specific filters or snapshot pins.
@@ -88,7 +88,7 @@ final class MonthlyReportDataProvider
         ]));
     }
 
-    private function aggregateValidated(MonthlyReportFilter $filter): array
+    private function aggregateValidated(MonthlyReportFilter $filter, bool $includeExportMetadata = false): array
     {
         [$firstDate, $lastDate] = $this->snapshotDateBounds($filter->values);
         $firstMonth = (int) str_replace('-', '', $filter->values['start_period']);
@@ -99,8 +99,13 @@ final class MonthlyReportDataProvider
         $snapshots = $snapshotMonths = $products = $details = $detailIndexes = [];
         $unassignedDetails = $unassignedPeriods = $cvValidation = [];
         $detailStrings = [];
+        $productImportOrder = [];
+        $source = $this->sourceRows($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate);
+        if ($includeExportMetadata) {
+            $source->addSelect('product.SourceRowNumber');
+        }
 
-        foreach ($this->sourceRows($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate)->cursor() as $row) {
+        foreach ($source->cursor() as $row) {
             $customerId = (int) $row->CustomerId;
             $modelId = (int) $row->CarModelId;
             $versionId = (int) $row->SnapshotVersionId;
@@ -201,6 +206,17 @@ final class MonthlyReportDataProvider
             }
 
             $productNo = (string) $row->ProductNo;
+            if ($includeExportMetadata) {
+                $productImportOrder[$monthKey] ??= [];
+                MonthlyProductOrder::record(
+                    $productImportOrder[$monthKey],
+                    'p:'.$productNo,
+                    $snapshots[$snapshotKey]['snapshot_date'],
+                    $versionId,
+                    $row->SourceRowNumber === null ? null : (int) $row->SourceRowNumber,
+                    (int) $row->ProductId,
+                );
+            }
             $productKey = json_encode([$modelId, $productNo], JSON_THROW_ON_ERROR);
             $periodKey = $this->matchingPeriodKey(
                 $this->dateString($row->SrIssueDate),
@@ -281,7 +297,7 @@ final class MonthlyReportDataProvider
         }
 
         $coverage = $this->coverage($snapshotMonths, $snapshots, $unassignedPeriods);
-        $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation);
+        $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation, $includeExportMetadata);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
         $periodComparisonStatuses = $this->detailStatusCounts($details);
         // Aggregation-only structures need not survive into workbook generation.
@@ -297,6 +313,7 @@ final class MonthlyReportDataProvider
             'monthly_variance_analysis' => $variance['products'],
             'top_order_changes' => $variance['top'],
             'monthly_breakdown' => $variance['breakdown'],
+            ...($includeExportMetadata ? ['product_import_order' => $productImportOrder] : []),
             'data_validation' => [
                 'coverage' => $coverage,
                 'unassigned_metadata' => $this->unassignedContract($unassignedPeriods, $snapshots),
@@ -514,6 +531,7 @@ final class MonthlyReportDataProvider
         array &$details,
         array $snapshots,
         array $cvValidation,
+        bool $includeSnapshotTotals,
     ): array {
         $summaries = $varianceRows = $breakdown = $withoutComparator = [];
         $top = ['increases' => [], 'decreases' => []];
@@ -647,6 +665,9 @@ final class MonthlyReportDataProvider
                 'percentage_denominator' => $initialTotal,
                 'cv_validation' => $cvValidation[$monthKey] ?? [],
                 'source_snapshots' => array_values($snapshotRows),
+                ...($includeSnapshotTotals ? [
+                    'snapshot_totals' => $this->snapshotTotals($snapshotRows, $monthKey, $products, $detailIndexes),
+                ] : []),
             ];
 
             if (! $pairAvailable) {
@@ -857,6 +878,50 @@ final class MonthlyReportDataProvider
         }
 
         return $rows;
+    }
+
+    /**
+     * One monthly Qty total per snapshot, using the same filtered product groups
+     * and coverage validation as the report. Incomplete totals remain unknown.
+     */
+    private function snapshotTotals(array $snapshotRows, string $monthKey, array $products, array $detailIndexes): array
+    {
+        $totals = [];
+        foreach ($snapshotRows as $snapshotKey => $snapshot) {
+            $group = $products[$snapshotKey][$monthKey] ?? [];
+            $sum = '0';
+            $validProducts = 0;
+            $complete = $snapshot['coverage_status'] === 'VERIFIED_COMPLETE' && $group !== [];
+            foreach ($group as $productKey => $product) {
+                $qty = $this->productQuantity($product);
+                $periods = $detailIndexes[$snapshotKey][$monthKey][$productKey] ?? [];
+                if ($qty === null || count($periods) !== $snapshot['period_count']) {
+                    $complete = false;
+                    continue;
+                }
+                foreach ($periods as $indexes) {
+                    if (count($indexes) !== 1) {
+                        $complete = false;
+                        continue 2;
+                    }
+                }
+                $sum = MonthlyDecimal::add($sum, $qty);
+                $validProducts++;
+            }
+            $totals[] = [
+                'snapshot_version_id' => $snapshot['snapshot_version_id'],
+                'snapshot_date' => $snapshot['snapshot_date'],
+                'product_count' => count($group),
+                'qty' => $complete ? $sum : null,
+                'valid_product_count' => $validProducts,
+                'valid_qty' => $validProducts === 0 ? null : $sum,
+                'coverage_status' => $snapshot['coverage_status'],
+            ];
+        }
+        usort($totals, static fn (array $a, array $b): int => [$a['snapshot_date'], $a['snapshot_version_id']]
+            <=> [$b['snapshot_date'], $b['snapshot_version_id']]);
+
+        return $totals;
     }
 
     private function productQuantity(?array $product): ?string

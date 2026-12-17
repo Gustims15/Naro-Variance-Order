@@ -12,6 +12,7 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -152,7 +153,20 @@ final class ExcelReportGenerator
     /** @param resource $stream */
     private function spool(User $actor, int $requestId, string $type, $stream): array
     {
-        return $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true), $type, $stream);
+        [$models, $customer] = $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true), $type, $stream);
+        // Always use the manifest, never shrink the selected range because a filter
+        // or missing product removes rows from the first or last snapshot.
+        $snapshots = $this->provider->outputSnapshots();
+        if ($snapshots === []) {
+            throw new ExportRejected('The selected report has no pinned output snapshots.');
+        }
+        $endpoints = WeeklyEndpointVariance::endpoints($snapshots);
+        foreach ($models as &$model) {
+            $model['endpoints'] = $endpoints;
+        }
+        unset($model);
+
+        return [$models, $customer];
     }
 
     /** @param iterable<list<object>> $batches
@@ -162,12 +176,12 @@ final class ExcelReportGenerator
     {
         $fields = array_fill_keys(['_product', '_pair', '_column', '_lane', '_isOrder', 'CarModelId', 'SourceCarName', 'ProductNo',
             'CvCode', 'Family', 'SnapshotDate', 'Classification', 'ReviewReason', 'SrNumber',
-            'OriginalQty', 'OriginalCum', 'SrIssueDate', 'ActualUntilDate'], true);
+            'OriginalQty', 'OriginalCum', 'SrIssueDate', 'ActualUntilDate', 'SnapshotVersionId', 'ProductId'], true);
         if ($type === self::ORDER_VARIANCE) {
-            $fields += array_fill_keys(['ActualSnapshotVersionId', 'ActualVarianceDetailId', 'ActualEtdPort',
-                'ActualClassification', 'VarianceQty', 'ActualForecastQty', 'ActualQty', 'PreviousQty'], true);
+            $fields += array_fill_keys(['ActualVarianceDetailId', 'ActualEtdPort'], true);
         }
         $models = [];
+        $seenSnapshots = [];
         $customer = null;
         $lastProduct = $lastPair = null;
         $lastModel = $lastProductNo = $lastVersionId = $lastProductId = null;
@@ -182,6 +196,11 @@ final class ExcelReportGenerator
                 if ($row['CustomerId'] !== $customer['id']) {
                     throw new LogicException('A workbook cannot contain multiple customers.');
                 }
+                $seenSnapshots[$row['SnapshotVersionId']] ??= [
+                    'SnapshotVersionId' => $row['SnapshotVersionId'],
+                    'SnapshotDate' => $row['SnapshotDate'],
+                    'ActualUntilDate' => $row['ActualUntilDate'],
+                ];
                 if ($row['SrIssueDate'] !== null && $row['SrIssueDate'] < $row['ReportStartDate']) {
                     continue;
                 }
@@ -250,7 +269,9 @@ final class ExcelReportGenerator
         if ($models === [] || $customer === null) {
             throw new ExportRejected('No export data matches the manifest filters.');
         }
+        $endpoints = WeeklyEndpointVariance::endpoints($seenSnapshots);
         foreach ($models as &$model) {
+            $model['endpoints'] = $endpoints;
             uasort($model['columns'], static fn (array $a, array $b): int => strcmp($a['etd'] ?? '', $b['etd'] ?? ''));
         }
         unset($model);
@@ -272,18 +293,19 @@ final class ExcelReportGenerator
         $modelId = $product = $pair = null;
         $rowNumber = 6;
         $columns = $summary = $pairRows = [];
+        $endpoints = [];
         $pairRow = 0;
         $productIdentity = null;
         $hasOrders = false;
-        while (($line = fgets($stream)) !== false) {
-            $row = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+        foreach ($this->historicalRows($stream) as $row) {
             if ($product !== $row['_product']) {
                 if ($sheet !== null) {
-                    $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity);
+                    $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints);
                 }
                 if ($modelId !== (int) $row['CarModelId']) {
                     $modelId = (int) $row['CarModelId'];
                     [$sheet, $columns] = $this->sheet($book, $modelId, $models[$modelId]);
+                    $endpoints = $models[$modelId]['endpoints'];
                     $rowNumber = 6;
                 }
                 $product = $row['_product'];
@@ -291,10 +313,10 @@ final class ExcelReportGenerator
                 $hasOrders = false;
                 $summary = [];
             }
+            if ($type === self::ORDER_VARIANCE) {
+                WeeklyEndpointVariance::record($summary, $row, $endpoints);
+            }
             if (! $row['_isOrder']) {
-                if ($row['_column'] !== null) {
-                    $this->summarize($summary, $row);
-                }
                 $this->memoryGuard();
 
                 continue;
@@ -328,9 +350,12 @@ final class ExcelReportGenerator
             $pairRow = $pairRows[$row['_lane']];
             if ($row['_column'] !== null) {
                 $column = $columns[$row['_column']];
-                $color = $row['ActualUntilDate'] === null ? 'E7E6E6'
-                    : ($row['SrIssueDate'] === $row['ActualUntilDate'] ? '9DC3E6' : null);
-                foreach ([$pairRow => $row['OriginalQty'], $pairRow + 1 => $row['OriginalCum']] as $valueRow => $value) {
+                $baseColor = HistoricalOrderHighlight::baseFill($row['SrIssueDate'], $row['ActualUntilDate']);
+                foreach (['OriginalQty', 'OriginalCum'] as $offset => $field) {
+                    $valueRow = $pairRow + $offset;
+                    $value = $row[$field];
+                    $changed = $row['_revised'][$offset];
+                    $color = $changed ? HistoricalOrderHighlight::REVISED_FILL : $baseColor;
                     if ($value === null) {
                         continue;
                     }
@@ -348,19 +373,71 @@ final class ExcelReportGenerator
                     if ($color !== null) {
                         $attributes['fill'] = ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $color]];
                     }
+                    if ($changed) {
+                        $attributes['font'] = ['color' => ['rgb' => '000000']];
+                    }
                     $this->styleCell($sheet, $cell, 'quantity-'.$format.'-'.$color, $attributes);
-                }
-                if ($type === self::ORDER_VARIANCE) {
-                    $this->summarize($summary, $row);
                 }
             }
             $this->memoryGuard();
         }
+        if ($sheet !== null) {
+            $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints);
+        }
+    }
+
+    /**
+     * Read the ordered spool one product/snapshot at a time, preserving its row
+     * sequence. Complete each period map before testing changes so duplicates
+     * cannot accidentally be compared as a unique record.
+     *
+     * @param resource $stream
+     */
+    private function historicalRows($stream): iterable
+    {
+        $product = $version = null;
+        $rows = $current = $previous = [];
+        $hasOrders = false;
+        while (($line = fgets($stream)) !== false) {
+            $row = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            if ($product !== $row['_product'] || $version !== $row['SnapshotVersionId']) {
+                yield from $this->highlightSnapshot($rows, $current, $previous);
+                // Comparison-only snapshots have no visible order pair.
+                $previous = $product !== $row['_product'] ? [] : ($hasOrders ? $current : $previous);
+                $rows = $current = [];
+                $hasOrders = false;
+                $product = $row['_product'];
+                $version = $row['SnapshotVersionId'];
+            }
+            $rows[] = $row;
+            $hasOrders = $hasOrders || $row['_isOrder'];
+            if ($row['_isOrder'] && $row['_column'] !== null) {
+                HistoricalOrderHighlight::record($current, $row['_column'], $row['SrIssueDate'], $row['OriginalQty'], $row['OriginalCum']);
+            }
+            if (count($rows) % 500 === 0) {
+                $this->memoryGuard();
+            }
+        }
         if (! feof($stream)) {
             throw new RuntimeException('Could not read export spool.');
         }
-        if ($sheet !== null) {
-            $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity);
+        yield from $this->highlightSnapshot($rows, $current, $previous);
+    }
+
+    private function highlightSnapshot(array $rows, array $current, array $previous): iterable
+    {
+        foreach ($rows as $row) {
+            $row['_revised'] = [false, false];
+            if ($row['_isOrder'] && $row['_column'] !== null) {
+                $before = HistoricalOrderHighlight::previous(
+                    $current, $previous, $row['_column'], $row['SrIssueDate'], $row['ActualUntilDate'],
+                );
+                $row['_revised'] = [
+                    HistoricalOrderHighlight::changed($row['OriginalQty'], $before[0]),
+                    HistoricalOrderHighlight::changed($row['OriginalCum'], $before[1]),
+                ];
+            }
+            yield $row;
         }
     }
 
@@ -434,40 +511,10 @@ final class ExcelReportGenerator
         return [$sheet, $columns];
     }
 
-    private function summarize(array &$summary, array $row): void
-    {
-        $date = $row['SrIssueDate'];
-        if (isset($summary[$date]) && $summary[$date]['actual']) {
-            return;
-        }
-        $actual = $row['ActualSnapshotVersionId'] !== null;
-        $key = $row['_column'];
-        $delta = $percent = null;
-        if ($actual) {
-            if ($row['ActualVarianceDetailId'] !== null) {
-                $key = $this->column($row['ActualEtdPort']);
-            }
-            if ($row['ActualClassification'] !== 'NEEDS_REVIEW' && $row['VarianceQty'] !== null
-                && $row['ActualForecastQty'] !== null && $row['ActualQty'] !== null) {
-                $delta = $row['VarianceQty'];
-                $forecast = $row['ActualForecastQty'];
-                if (ExcelReportNumbers::zero($forecast)) {
-                    $percent = ExcelReportNumbers::zero($row['ActualQty']) ? '0'
-                        : (! str_starts_with($row['ActualQty'], '-') ? 'UNPLANNED' : null);
-                } else {
-                    $percent = ExcelReportNumbers::ratio($delta, $forecast);
-                }
-            }
-        } elseif ($row['Classification'] !== 'NEEDS_REVIEW'
-            && ($row['PreviousQty'] !== null || $row['Classification'] === 'NEW_ORDER') && $row['OriginalQty'] !== null) {
-            $delta = $percent = '0';
-        }
-        $summary[$date] = ['key' => $key, 'actual' => $actual, 'delta' => $delta, 'percent' => $percent];
-    }
-
-    private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null): void
+    private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null, array $endpoints = []): void
     {
         if ($type === self::ORDER_VARIANCE) {
+            $summary = WeeklyEndpointVariance::summarize($summary, $endpoints);
             // Identify comparison-only products on their variance block, never as an order pair.
             if ($identity !== null) {
                 foreach (['A' => 'SourceCarName', 'B' => 'ProductNo', 'C' => 'CvCode', 'D' => 'Family'] as $column => $field) {
@@ -487,11 +534,11 @@ final class ExcelReportGenerator
                 $target = $row + $offset;
                 $height = max($height, $offset + 2);
                 $this->assertLastRow($target + 1);
-                $cell = ExcelReportNumbers::write($sheet, $column.$target, $value['delta']);
+                $cell = $this->writeComparisonValue($sheet, $column.$target, $value['delta']);
                 $this->styleCell($sheet, $cell ?? $column.$target, 'variance', [
                     'font' => ['bold' => true], 'numberFormat' => ['formatCode' => self::NUMBER_FORMAT],
                 ]);
-                $cell = ExcelReportNumbers::write($sheet, $column.($target + 1), $value['percent'], true);
+                $cell = $this->writeComparisonValue($sheet, $column.($target + 1), $value['percent'], true);
                 $this->styleCell($sheet, $cell ?? $column.($target + 1), 'percent', [
                     'font' => ['bold' => true], 'numberFormat' => ['formatCode' => '0.00%'],
                 ]);
@@ -506,6 +553,24 @@ final class ExcelReportGenerator
         }
         $row += 2;
     }
+
+   private function writeComparisonValue(Worksheet $sheet, string $address, ?string $value, bool $percent = false): ?Cell
+        {
+            if ($value === 'N/A') {
+                $cell = $sheet->getCell($address)
+                    ->setValueExplicit($value, DataType::TYPE_STRING);
+
+                $this->styleCell($sheet, $cell, 'na-right', [
+                    'alignment' => [
+                        'horizontal' => Alignment::HORIZONTAL_RIGHT,
+                    ],
+                ]);
+
+                return $cell;
+            }
+
+            return ExcelReportNumbers::write($sheet, $address, $value, $percent);
+        }
 
     private function assertLastRow(int $row): void
     {

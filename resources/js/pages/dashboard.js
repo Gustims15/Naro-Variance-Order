@@ -174,8 +174,21 @@ function renderDistribution(container, distribution) {
 const monthFormat = new Intl.DateTimeFormat('id-ID', { month: 'long', timeZone: 'UTC' });
 const orderFields = [['qty', 'Order Qty']];
 const weeklyOrderFields = [...orderFields, ['snapshots', 'Snapshot']];
-const actualFields = [['actual', 'Actual Qty'], ['forecast', 'Forecast Qty'], ['compared', 'Data sebanding']];
+const comparableOrderFields = [['qty', 'Qty Produk Sebanding']];
+const observationBasis = {
+    paired: 'Sebanding',
+    independent: 'Tanpa pasangan',
+    unavailable: 'Tidak tersedia',
+};
+const basisFormat = { format: value => observationBasis[value] || '—' };
+const actualFields = [
+    ['actual', 'Actual Qty'], ['forecast', 'Forecast Qty'], ['compared', 'Data sebanding'],
+    ['actual_count', 'Produk Actual'], ['forecast_count', 'Produk Forecast'], ['basis', 'Status', basisFormat],
+];
 const varianceFields = [['variance', 'Variance Qty', signed], ['rate', 'Perubahan', percent]];
+const hasPlotData = (rows, fields) => Boolean(rows?.some(row =>
+    (fields === actualFields ? fields.slice(0, 2) : fields.slice(0, 1))
+        .some(([key]) => row[key] != null && Number.isFinite(Number(row[key])))));
 const rowLabel = row => row.label || (row.week ? weekLabel(row.date) : formatDate(row.date));
 
 function dateTable(rows, fields) {
@@ -350,8 +363,15 @@ function mountPlot(container, rows, fields) {
             legend.append(item);
         }
         container.append(legend);
-        container.append(element('small', 'dashboard-missing', 'Hanya pasangan Qty yang valid. Tanggal tanpa pasangan tidak dihitung.'));
-        
+        const hasIndependent = rows.some(row => row.basis === 'independent');
+        const partial = rows.some(row => row.basis === 'independent' &&
+            ['actual', 'forecast'].some(key => row[key] != null && row[key + '_count'] < row[key + '_expected']));
+        const message = hasIndependent
+            ? 'Jika ada pasangan, hanya Qty sebanding ditampilkan. Tanpa pasangan: Actual pertama dan Forecast terakhir sebelum Actual (atau terakhir tersedia). Tidak dihitung selisihnya.'
+            : 'Hanya pasangan Qty yang valid. Tanggal tanpa pasangan tidak dihitung.';
+        container.append(element('small', 'dashboard-missing', message +
+            (partial ? ' Sebagian Qty tidak tersedia; angka hanya mencakup produk dengan data valid.' : '')));
+
     }
     container.append(dateTable(rows, fields));
 
@@ -662,17 +682,28 @@ export function initDashboardPage() {
         const period = monthly ? monthFormat.format(parseDate(active.month + '-01')) + ' ' + active.month.slice(0, 4) :
             active.start ? formatDate(active.start) + ' – ' + formatDate(active.end) : '—';
         get('dashboardScope').textContent = [...active.labels, monthly ? 'Monthly' : 'Weekly', period].join(' · ');
-        get('dashboardProductContext').textContent = monthly ? 'Produk pada cakupan bulan laporan' : 'Snapshot minggu terakhir yang tersedia';
-        get('dashboardQtyContext').textContent = monthly ? 'Snapshot lengkap terakhir per model' : 'Total horizon order snapshot terakhir';
-        get('trendContext').textContent = monthly ? 'Qty snapshot lengkap terakhir per TIME CHART WEEK' : 'Total horizon order per snapshot mingguan';
-        get('varianceContext').textContent = monthly ? 'Selisih awal–akhir terverifikasi per TIME CHART WEEK · produk sebanding' : 'Selisih terhadap snapshot sebelumnya per minggu';
-        get('distributionContext').textContent = monthly ? 'Perubahan total produk awal–akhir bulan' : 'Klasifikasi snapshot minggu terakhir';
+        get('dashboardProductContext').textContent = monthly ? 'Produk pada cakupan bulan laporan' : 'Produk unik pada periode SR terpilih';
+        const qtyLabel = get('kpiTotalOrderQty').closest('.dashboard-kpi-card')?.querySelector('.kpi-label');
+        if (qtyLabel) qtyLabel.textContent = 'Total Order Qty';
+        get('dashboardQtyContext').textContent = monthly ? 'Qty TIME CHART MONTH terpilih' : 'Qty periode SR terpilih · snapshot terakhir';
+        get('trendContext').textContent = monthly ? 'Qty snapshot lengkap terakhir per TIME CHART WEEK' : 'Qty SR pada tiap minggu · snapshot minggu tersebut';
+        get('varianceContext').textContent = monthly ? 'Selisih awal–akhir terverifikasi per TIME CHART WEEK · produk sebanding' : 'Selisih Qty SR tiap minggu terhadap snapshot pembanding';
+        get('distributionContext').textContent = monthly ? 'Perubahan total produk awal–akhir bulan' : 'Klasifikasi seluruh horizon snapshot terakhir';
     }
 
     function render(data) {
         clear('Belum ada data untuk filter ini.');
         updateScope(data);
-        const values = [data.total_products, data.total_qty, data.net_variance, data.variance_rate];
+        const comparableQty = data.mode === 'monthly' && data.qty_basis === 'comparable';
+        if (comparableQty) {
+            const qtyLabel = get('kpiTotalOrderQty').closest('.dashboard-kpi-card')?.querySelector('.kpi-label');
+            if (qtyLabel) qtyLabel.textContent = 'Order Qty Sebanding';
+            get('dashboardQtyContext').textContent = format(data.comparable_qty_products) + ' produk sebanding · total penuh tidak tersedia';
+            get('trendContext').textContent = 'Qty produk sebanding per TIME CHART WEEK';
+        } else if (data.mode === 'monthly' && data.qty_basis === 'unavailable') {
+            get('dashboardQtyContext').textContent = 'Qty lengkap belum terverifikasi';
+        }
+        const values = [data.total_products, comparableQty ? data.comparable_qty : data.total_qty, data.net_variance, data.variance_rate];
         kpis.forEach((id, i) => {
             const node = get(id);
             node.textContent = format(values[i], [quantity, quantity, signed, percent][i]);
@@ -680,22 +711,22 @@ export function initDashboardPage() {
             node.classList.toggle('is-negative', i >= 2 && Number(values[i]) < 0);
         });
         const charts = [
-            [chartIds[0], data.order_trend, data.mode === 'weekly' ? weeklyOrderFields : orderFields, 'Belum ada Qty pada periode ini.'],
-            [chartIds[1], data.actual_forecast, actualFields, 'Belum ada pasangan actual dan forecast pada periode ini.'],
+            [chartIds[0], data.order_trend, data.mode === 'weekly' ? weeklyOrderFields : comparableQty ? comparableOrderFields : orderFields, 'Qty lengkap belum terverifikasi pada periode ini.'],
+            [chartIds[1], data.actual_forecast, actualFields, 'Belum ada Qty actual atau forecast pada periode ini.'],
             [chartIds[2], data.order_variance, varianceFields, 'Belum ada perbandingan order pada periode ini.'],
         ];
         for (const [id, rows, fields, empty] of charts) {
             const node = get(id);
-            if (rows?.length && rows.some(row => row[fields[0][0]] != null)) plots.push(mountPlot(node, rows, fields));
+            if (hasPlotData(rows, fields)) plots.push(mountPlot(node, rows, fields));
             else {
                 node.textContent = empty;
                 if (rows?.length) node.append(dateTable(rows, fields));
             }
         }
         renderDistribution(get(chartIds[3]), data.distribution || {});
-        const unit = data.mode === 'monthly' ? 'model dengan pembanding' : 'variance minggu terakhir siap';
+        const unit = data.mode === 'monthly' ? 'model dengan pembanding' : 'variance snapshot terakhir siap';
         status.textContent = data.snapshot_count ? data.ready_count + '/' + data.snapshot_count + ' ' + unit +
-            (data.excluded_results ? ' · ' + data.excluded_results + ' produk tidak sebanding' : '') :
+            (data.excluded_results ? ' · ' + data.excluded_results + (data.mode === 'weekly' ? ' produk tidak sebanding (seluruh horizon)' : ' produk tidak sebanding') : '') :
             'Tidak ada snapshot aktif completed.';
         status.dataset.state = data.excluded_results || data.ready_count !== data.snapshot_count ? 'warning' : 'ready';
     }

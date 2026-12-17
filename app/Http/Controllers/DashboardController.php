@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\Permission;
 use App\Models\Customer;
+use App\Support\Dashboard\DashboardCache;
 use App\Support\Dashboard\DashboardRead;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,7 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request, DashboardRead $reader): View|JsonResponse
+    public function index(Request $request, DashboardRead $reader, DashboardCache $cache): View|JsonResponse
     {
         Gate::authorize(Permission::ViewDashboard->value);
 
@@ -39,6 +40,7 @@ class DashboardController extends Controller
             }
 
             $mode = $input['mode'] ?? null;
+            $cacheStatus = 'BYPASS';
             if ($input['dashboard_data'] === 'periods') {
                 $data = ['periods' => $reader->periods($customer, $model),
                     'months' => $reader->months($customer, $model)];
@@ -46,7 +48,7 @@ class DashboardController extends Controller
                 if (empty($input['month'])) {
                     throw ValidationException::withMessages(['month' => 'Pilih bulan laporan.']);
                 }
-                $data = $reader->monthly($request->user(), $customer, $model, $input['month']);
+                [$data, $cacheStatus] = $cache->monthly($request->user(), $customer, $model, $input['month']);
             } elseif ($mode === 'weekly') {
                 $start = $input['start'] ?? null;
                 $end = $input['end'] ?? null;
@@ -57,13 +59,15 @@ class DashboardController extends Controller
                         throw ValidationException::withMessages(['end' => 'Maksimal 12 minggu dalam satu tampilan.']);
                     }
                 }
-                $data = $reader->weekly($customer, $model, $start, $end);
+                [$data, $cacheStatus] = $cache->weekly($request->user(), $customer, $model, $start, $end);
             } else {
                 // Existing read-only audit contract.
                 $data = $reader->summary($customer, $model, $week);
             }
 
-            return response()->json($data)->header('Cache-Control', 'no-store');
+            return response()->json($data)
+                ->header('Cache-Control', 'no-store')
+                ->header('X-NORA-Dashboard-Cache', $cacheStatus);
         }
 
         $customers = Customer::query()
