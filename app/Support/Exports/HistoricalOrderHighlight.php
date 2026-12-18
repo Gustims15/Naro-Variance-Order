@@ -10,7 +10,7 @@ use App\Support\Monthly\MonthlyDecimal;
  */
 final class HistoricalOrderHighlight
 {
-    public const string REVISED_FILL = 'FFF2CC';
+    public const string REVISED_FILL = 'FFFF00';
 
     public static function baseFill(?string $sr, ?string $actual): ?string
     {
