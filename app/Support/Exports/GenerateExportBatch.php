@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
 use App\Support\Monthly\MonthlyExcelReportGenerator;
+use App\Support\Monthly\MonthlySummaryExcelReportGenerator;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -124,7 +125,17 @@ final class GenerateExportBatch implements ShouldQueue
                         throw new ExportRejected('Monthly export has no pinned snapshot versions.');
                     }
                     $monthlyFilters['snapshot_version_ids'] = $snapshotVersionIds;
-                    $artifact = $monthlyGenerator->generate($actor, $monthlyFilters, $progress);
+                    if (($monthlyFilters['ReportType'] ?? 'MONTHLY') === 'MONTHLY_SUMMARY') {
+                        $monthlyFilters['snapshot_cv_bindings'] = array_column(
+                            $target->SourceReferences['Snapshots'], 'CvVersionId', 'SnapshotVersionId',
+                        );
+                        if (count($monthlyFilters['snapshot_cv_bindings']) !== count($snapshotVersionIds)) {
+                            throw new ExportRejected('Monthly Summary is missing pinned CV bindings.');
+                        }
+                        $artifact = app(MonthlySummaryExcelReportGenerator::class)->generate($actor, $monthlyFilters, $progress);
+                    } else {
+                        $artifact = $monthlyGenerator->generate($actor, $monthlyFilters, $progress);
+                    }
                 } else {
                     $artifact = $generator->generate($actor, $target->Id, $target->FilterParameters['ReportType'], $progress);
                 }

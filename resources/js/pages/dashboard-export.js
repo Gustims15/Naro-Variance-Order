@@ -1,4 +1,5 @@
 import { createExportMultiPicker } from '../components/export-multi-picker';
+import { summaryRangeOptions } from '../components/monthly-summary-range';
 
 // The server reports completed stages; the animation never advances the number.
 function progressPresentation(data) {
@@ -25,7 +26,7 @@ function progressPresentation(data) {
         title: ready ? labels.ready : failed ? (data.status === 'EXPIRED' ? labels.expired : labels.failed)
             : labels[data.progress_phase] || (data.status === 'QUEUED' ? labels.queued : 'Memproses laporan Excel...'),
         percent,
-        carmakerText: hasCounts ? `${data.completed}/${data.total} carmaker selesai` : '',
+        carmakerText: hasCounts ? `${data.completed}/${data.total} Export File Selesai` : '',
         caption: ready ? 'Selesai' : failed ? 'Tidak selesai' : 'Tahapan selesai',
     };
 }
@@ -43,6 +44,10 @@ export function initDashboardExport(page, getExportContext) {
     const end = get('exportEndDate');
     const year = get('exportTimeChartYear');
     const month = get('exportTimeChartMonth');
+    const summaryStart = get('exportSummaryStart');
+    const summaryEnd = get('exportSummaryEnd');
+    const summaryGrouping = get('exportSummaryGrouping');
+    let summaryPeriods = [];
     const cv = createExportMultiPicker(get('exportCvPicker'), () => {}, { entity: 'CV', emptyMeansAll: false });
     const family = createExportMultiPicker(get('exportFamilyPicker'), () => {
         if (isMonthly()) {
@@ -71,7 +76,11 @@ export function initDashboardExport(page, getExportContext) {
     let downloadFrame = null;
 
     const mode = () => form.elements.export_mode.value;
-    const isMonthly = () => form.elements.report_period.value === 'monthly';
+    const reportPeriod = () => form.elements.report_period.value;
+    let previousReportPeriod = reportPeriod();
+    const isSummary = () => reportPeriod() === 'monthly_summary';
+    const isMonthly = () => reportPeriod() !== 'weekly';
+    const summaryUsesCv = () => summaryGrouping.value === 'family_cv';
     const pasted = () => form.elements.product_selection.value === 'paste';
     const carmakerIds = () => carmaker.ids();
     const modelIds = () => model.value && model.value !== 'all' ? [Number(model.value)] : [];
@@ -123,11 +132,17 @@ export function initDashboardExport(page, getExportContext) {
     function url(kind, after = null) {
         const result = new URL(form.dataset.optionsUrl, location.origin);
         result.searchParams.set('kind', kind);
-        if (isMonthly()) result.searchParams.set('report_period', 'monthly');
+        if (isMonthly()) result.searchParams.set('report_period', reportPeriod());
+        if (isSummary()) result.searchParams.set('summary_grouping', summaryGrouping.value);
         if (kind !== 'carmakers') {
             carmakerIds().forEach(id => result.searchParams.append('customer_ids[]', id));
             if (kind !== 'models') modelIds().forEach(id => result.searchParams.append('model_ids[]', id));
-            if (isMonthly()) {
+            if (isSummary()) {
+                if (['families', 'cvs'].includes(kind)) {
+                    result.searchParams.set('start_period', summaryStart.value);
+                    result.searchParams.set('end_period', summaryEnd.value);
+                }
+            } else if (isMonthly()) {
                 if (year.value && kind !== 'years') result.searchParams.set('time_chart_year', year.value);
                 if (month.value && ['families', 'cvs'].includes(kind)) result.searchParams.set('time_chart_month', month.value);
             } else {
@@ -156,7 +171,8 @@ export function initDashboardExport(page, getExportContext) {
             get(id).hidden = !enabled;
             get(id).disabled = !enabled;
         }
-        const showCv = isMonthly() || mode() === 'cv';
+        const showCv = isSummary() ? summaryUsesCv() : (isMonthly() || mode() === 'cv');
+        cv.setEmptyMeansAll(isSummary());
         get('exportCvMode').hidden = !showCv;
         get('exportCvMode').disabled = !showCv;
         get('weeklyPeriodFilters').hidden = !weekly;
@@ -165,10 +181,16 @@ export function initDashboardExport(page, getExportContext) {
         get('weeklyReportType').disabled = !weekly;
         get('weeklyExportMode').hidden = !weekly;
         get('weeklyExportMode').disabled = !weekly;
-        get('monthlyPeriodFilters').hidden = weekly;
-        get('monthlyPeriodFilters').disabled = weekly;
+        get('monthlyPeriodFilters').hidden = weekly || isSummary();
+        get('monthlyPeriodFilters').disabled = weekly || isSummary();
+        for (const id of ['summaryPeriodFilters', 'summaryGroupingFilters']) {
+            get(id).hidden = !isSummary();
+            get(id).disabled = !isSummary();
+        }
         get('exportCvTitle').textContent = isMonthly() ? 'CV (opsional)' : 'Berdasarkan CV';
-        get('exportCvEmpty').textContent = 'CV mengikuti data masing-masing snapshot.';
+        get('exportCvEmpty').textContent = isSummary()
+            ? 'Kosong berarti semua CV, termasuk produk tanpa mapping CV tunggal.'
+            : 'CV mengikuti data masing-masing snapshot.';
         if (!showCv) cv.close();
         busyState();
     }
@@ -179,12 +201,22 @@ export function initDashboardExport(page, getExportContext) {
         closeButtons.forEach(button => { button.disabled = locked; });
         get('exportInputs').disabled = locked;
         if (locked) { carmaker.close(); cv.close(); family.close(); }
-        const monthlyReady = !isMonthly() || (year.value !== '' && month.value !== '' && cvOptionsReady);
+        const monthlyReady = !isMonthly() || (isSummary()
+            ? Boolean(summaryStart.value && summaryEnd.value && summaryEnd.value >= summaryStart.value && cvOptionsReady)
+            : (year.value !== '' && month.value !== '' && cvOptionsReady));
         submit.disabled = locked || !optionsReady || !monthlyReady || (!isMonthly() && mode() === 'cv' && !cvOptionsReady);
         form.setAttribute('aria-busy', String(locked));
     }
     async function refreshCvOptions() {
         cvController?.abort();
+        if (isSummary() && !summaryUsesCv()) {
+            cvController = null;
+            cv.setOptions([]);
+            cv.setDisabled(true);
+            cvOptionsReady = true;
+            busyState();
+            return true;
+        }
         cvController = new AbortController();
         const controller = cvController;
         cvOptionsReady = false;
@@ -196,7 +228,7 @@ export function initDashboardExport(page, getExportContext) {
             cv.setOptions(data.data);
             cv.setDisabled(data.data.length === 0);
             get('exportCvEmpty').textContent = data.data.length
-                ? 'CV mengikuti data masing-masing snapshot.'
+                ? (isSummary() ? 'Kosong berarti semua CV; mapping mengikuti snapshot.' : 'CV mengikuti data masing-masing snapshot.')
                 : 'Tidak ada CV sesuai filter.';
             cvOptionsReady = true;
             message('');
@@ -204,6 +236,12 @@ export function initDashboardExport(page, getExportContext) {
             return true;
         } catch (error) {
             if (error.name === 'AbortError') return false;
+            if (isSummary()) {
+                cv.setDisabled(true);
+                cvOptionsReady = false;
+                busyState();
+                throw error;
+            }
             if (isMonthly() && controller === cvController) {
                 cv.setOptions([]);
                 cv.setDisabled(false);
@@ -264,6 +302,14 @@ export function initDashboardExport(page, getExportContext) {
         } catch (error) {
             if (error.name === 'AbortError') return false;
             if (controller !== scopeController) return false;
+            if (isSummary()) {
+                family.setDisabled(true);
+                cv.setDisabled(true);
+                cvOptionsReady = false;
+                message(error.message);
+                busyState();
+                return false;
+            }
             family.setOptions([]);
             family.setDisabled(false);
             cv.setOptions([]);
@@ -273,6 +319,43 @@ export function initDashboardExport(page, getExportContext) {
             message(error.message);
             busyState();
             return true;
+        }
+    }
+    function selectSummaryEnd(preferred = summaryEnd.value) {
+        const range = summaryRangeOptions(summaryPeriods, summaryStart.value, preferred);
+        replaceSelectOptions(summaryEnd, 'Pilih bulan akhir', range.endOptions, range.end);
+        summaryEnd.disabled = range.endOptions.length === 0;
+    }
+    async function refreshSummaryPeriods(controller) {
+        const previousStart = summaryStart.value;
+        const previousEnd = summaryEnd.value;
+        summaryStart.disabled = summaryEnd.disabled = true;
+        const result = await json(url('periods'), { signal: controller.signal });
+        if (controller !== scopeController) return false;
+        const formatter = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+        const range = summaryRangeOptions(result.data, previousStart, previousEnd);
+        summaryPeriods = range.options.map(item => ({ ...item, label: formatter.format(new Date(item.id + '-01T00:00:00Z')) }));
+        replaceSelectOptions(summaryStart, 'Pilih bulan awal', summaryPeriods, range.start);
+        summaryStart.disabled = summaryPeriods.length === 0;
+        selectSummaryEnd(range.end);
+        if (!summaryStart.value || !summaryEnd.value) {
+            clearMonthlyChoices();
+            message('Tidak ada bulan TIME CHART sesuai CarMaker dan CarLane.');
+            return false;
+        }
+        return refreshMonthlyFamilies(controller);
+    }
+    async function summarySelectionChanged() {
+        scopeController?.abort(); cvController?.abort(); productController?.abort();
+        scopeController = new AbortController();
+        const controller = scopeController;
+        optionsReady = false;
+        busyState();
+        if (!summaryStart.value || !summaryEnd.value) return;
+        const ready = await refreshMonthlyFamilies(controller);
+        if (controller === scopeController) {
+            optionsReady = ready;
+            busyState();
         }
     }
     async function refreshMonthlyMonths(controller, preferredMonth = month.value) {
@@ -375,6 +458,14 @@ export function initDashboardExport(page, getExportContext) {
                     model.disabled = false;
                     get('exportModelTypeStatus').textContent = `${modelData.data.length} CarLane tersedia.`;
                 }
+                if (isSummary()) {
+                    const ready = await refreshSummaryPeriods(controller);
+                    if (controller === scopeController) {
+                        optionsReady = ready;
+                        busyState();
+                    }
+                    return;
+                }
                 const yearData = await json(url('years'), { signal: controller.signal });
                 if (controller !== scopeController) return;
                 replaceSelectOptions(year, 'Pilih tahun', yearData.data, preferredYear);
@@ -389,6 +480,13 @@ export function initDashboardExport(page, getExportContext) {
                 busyState();
             } catch (error) {
                 if (error.name === 'AbortError' || controller !== scopeController) return;
+                if (isSummary()) {
+                    summaryStart.disabled = summaryEnd.disabled = true;
+                    optionsReady = false;
+                    message(error.message);
+                    busyState();
+                    return;
+                }
                 model.value = 'all';
                 model.disabled = false;
                 get('exportModelTypeStatus').textContent = 'Semua CarLane';
@@ -489,8 +587,10 @@ export function initDashboardExport(page, getExportContext) {
     opener.addEventListener('click', async () => {
         if (pending) showProgress({ status: 'PROCESSING', progress_phase: 'restoring' });
         busyState();
-        if (!initialized) {
-            const loaded = await refreshCarMakers(getExportContext().carmaker.value);
+        if (!initialized || (isSummary() && !pending)) {
+            optionsReady = false;
+            busyState();
+            const loaded = await refreshCarMakers(initialized ? undefined : getExportContext().carmaker.value);
             if (loaded) {
                 initialized = true;
                 await scopeChanged();
@@ -509,7 +609,7 @@ export function initDashboardExport(page, getExportContext) {
     model.addEventListener('change', () => { scopeChanged(false); });
     [start, end].forEach(input => input.addEventListener('change', () => { scopeChanged(); }));
     year.addEventListener('change', () => {
-        if (!initialized || !isMonthly()) return;
+        if (!initialized || !isMonthly() || isSummary()) return;
         scopeController?.abort(); productController?.abort(); cvController?.abort();
         scopeController = new AbortController();
         const controller = scopeController;
@@ -520,7 +620,7 @@ export function initDashboardExport(page, getExportContext) {
         });
     });
     month.addEventListener('change', () => {
-        if (!initialized || !isMonthly()) return;
+        if (!initialized || !isMonthly() || isSummary()) return;
         scopeController?.abort(); productController?.abort(); cvController?.abort();
         scopeController = new AbortController();
         const controller = scopeController;
@@ -536,9 +636,21 @@ export function initDashboardExport(page, getExportContext) {
             if (ready && scopeController === controller) { optionsReady = true; busyState(); }
         });
     });
+    summaryStart.addEventListener('change', () => {
+        selectSummaryEnd(summaryEnd.value);
+        summarySelectionChanged();
+    });
+    summaryEnd.addEventListener('change', summarySelectionChanged);
+    summaryGrouping.addEventListener('change', () => {
+        cv.setOptions([]);
+        modeChanged();
+        summarySelectionChanged();
+    });
     form.addEventListener('change', event => {
         if (event.target.matches('[name="report_period"]')) {
             optionsReady = false;
+            if (isSummary() || previousReportPeriod === 'monthly_summary') cv.setOptions([]);
+            previousReportPeriod = reportPeriod();
             modeChanged();
             if (initialized) {
                 carmakerController?.abort(); scopeController?.abort(); productController?.abort(); cvController?.abort();
@@ -587,7 +699,12 @@ export function initDashboardExport(page, getExportContext) {
         event.preventDefault();
         if (busy || pending || !optionsReady || !form.reportValidity()) return;
         if (!isMonthly() && mode() === 'cv' && cv.ids().length === 0) { message('Pilih minimal satu CV.'); cv.open(); return; }
-        const payload = isMonthly()
+        const payload = isSummary()
+            ? { report_period: 'monthly_summary', report_type: 'MONTHLY_SUMMARY',
+                start_period: summaryStart.value, end_period: summaryEnd.value,
+                summary_grouping: summaryGrouping.value, customer_ids: carmakerIds(), model_ids: modelIds(),
+                families: family.ids(), cv_ids: summaryUsesCv() ? cv.ids() : [] }
+            : isMonthly()
             ? { report_period: 'monthly', report_type: 'MONTHLY', time_chart_year: Number(year.value),
                 time_chart_month: Number(month.value), customer_ids: carmakerIds(), model_ids: modelIds(),
                 families: family.ids(), cv_ids: cv.ids() }

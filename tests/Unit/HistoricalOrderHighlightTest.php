@@ -25,7 +25,7 @@ final class HistoricalOrderHighlightTest extends TestCase
             self::assertSame([null, null], HistoricalOrderHighlight::previous($current, $previous, 'W2', '2026-10-26', $cutoff));
         }
         self::assertSame('9DC3E6', HistoricalOrderHighlight::baseFill('2026-10-26', '2026-10-26'));
-        self::assertSame('FFF2CC', HistoricalOrderHighlight::REVISED_FILL);
+        self::assertSame('FFFF00', HistoricalOrderHighlight::REVISED_FILL);
     }
 
     public function test_duplicate_or_mismatched_sr_dates_are_not_compared(): void

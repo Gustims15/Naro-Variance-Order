@@ -29,7 +29,7 @@ final class ExportFiles
 
     public static function path(string $relative): string
     {
-        if (preg_match('~\Aexports/(?:(?:customer|carmaker)-\d+-[a-f0-9]{32}\.xlsx|monthly-[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-batch-[a-f0-9]{32}\.zip)\z~D', $relative) !== 1) {
+        if (preg_match('~\Aexports/(?:(?:customer|carmaker)-\d+-[a-f0-9]{32}\.xlsx|monthly-(?:summary-)?[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-(?:summary-)?batch-[a-f0-9]{32}\.zip)\z~D', $relative) !== 1) {
             throw new RuntimeException('Invalid export artifact path.');
         }
 
@@ -68,7 +68,8 @@ final class ExportFiles
     public static function zip(Collection $requests): array
     {
         $isMonthly = ($requests->first()?->FilterParameters['report_period'] ?? 'weekly') === 'monthly';
-        $prefix = $isMonthly ? 'monthly-batch-' : 'batch-';
+        $isSummary = ($requests->first()?->FilterParameters['ReportType'] ?? null) === 'MONTHLY_SUMMARY';
+        $prefix = $isSummary ? 'monthly-summary-batch-' : ($isMonthly ? 'monthly-batch-' : 'batch-');
         $relative = 'exports/'.$prefix.bin2hex(random_bytes(16)).'.zip';
         $final = self::path($relative);
         $temporary = $final.'.tmp';
@@ -80,7 +81,7 @@ final class ExportFiles
             }
             $opened = true;
             foreach ($requests as $request) {
-                $entry = ($isMonthly ? 'Monthly-CarMaker-' : 'CarMaker-').$request->CarMakerId.'.xlsx';
+                $entry = ($isSummary ? 'Monthly-Summary-CarMaker-' : ($isMonthly ? 'Monthly-CarMaker-' : 'CarMaker-')).$request->CarMakerId.'.xlsx';
                 if (! $zip->addFile(self::path($request->FilePath), $entry)) {
                     throw new RuntimeException('Could not add carmaker workbook.');
                 }

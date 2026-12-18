@@ -178,6 +178,7 @@ final class ExportManifest
                 : $availableCarMakerIds;
             $carmakers = DB::table('dbo.CarMakers')->whereIntegerInRaw('Id', $carmakerIds)
                 ->orderBy('Id')->get(['Id', 'CarMakerName']);
+            $summary = isset($filter->values['summary_grouping']);
             $year = (int) substr($filter->values['start_period'], 0, 4);
             $month = (int) substr($filter->values['start_period'], 5, 2);
             $periodStart = sprintf('%04d-%02d-01', $year, $month);
@@ -185,7 +186,9 @@ final class ExportManifest
                 ->endOfMonth()->format('Y-m-d');
             $sources = [];
             foreach ($carmakers as $carmaker) {
-                $snapshots = $this->monthlySnapshotVersions((int) $carmaker->Id, $filter->values, $year, $month, $periodStart, $periodEnd);
+                $snapshots = $summary
+                    ? $this->summarySnapshotVersions((int) $carmaker->Id, $filter->values)
+                    : $this->monthlySnapshotVersions((int) $carmaker->Id, $filter->values, $year, $month, $periodStart, $periodEnd);
                 if ($snapshots->isEmpty()) {
                     continue;
                 }
@@ -254,6 +257,13 @@ final class ExportManifest
     ): Builder {
         $query = MonthlyReportDataProvider::monthlyOrderRows($filters, $candidateCarMakerIds);
 
+        if (($filters['summary_grouping'] ?? null) === 'family') {
+            return $query->distinct()->select([
+                'v.CarMakerId as CarMakerId', 'worksheet.CarModelId as ModelId', 'p.Family',
+                DB::raw('NULL as CvId'),
+            ]);
+        }
+
         $query->leftJoinSub(
             MonthlyReportDataProvider::strictMappings(
                 $candidateCarMakerIds !== [] ? $candidateCarMakerIds : $filters['customer_ids'],
@@ -275,6 +285,20 @@ final class ExportManifest
             'p.Family',
             DB::raw('CASE WHEN strict_cv.CvMappingCount = 1 THEN strict_cv.CvId ELSE NULL END as CvId'),
         ]);
+    }
+
+    private function summarySnapshotVersions(int $carmakerId, array $filters): Collection
+    {
+        // Pin every relevant snapshot for the selected model/month range, even
+        // where one Family or CV disappears in the newest SR Issue Date.
+        $scope = $filters;
+        $scope['customer_ids'] = [$carmakerId];
+        $scope['families'] = [];
+        $scope['cv_ids'] = [];
+
+        return MonthlyReportDataProvider::monthlyOrderRows($scope)
+            ->distinct()->orderBy('s.SnapshotDate')->orderBy('v.Id')
+            ->get(['v.Id as SnapshotVersionId', 'v.CvVersionId', 's.SnapshotDate', 'v.ActualUntilDate']);
     }
 
     private function monthlySnapshotVersions(

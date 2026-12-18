@@ -81,7 +81,8 @@
 .export-modal .export-inputs > :is(.export-cycle, .export-section-title, .export-period-row, .export-scope, .export-group, .export-cv-field) {
     grid-column: 1 / -1;
 }
-.export-modal .export-inputs:has(input[name="report_period"][value="monthly"]:checked) > .export-cv-field {
+.export-modal .export-inputs:has(input[name="report_period"][value="monthly"]:checked) > .export-cv-field,
+.export-modal .export-inputs:has(input[name="report_period"][value="monthly_summary"]:checked) > .export-cv-field {
     grid-column: auto;
 }
 .export-modal .export-sr-only {
@@ -95,7 +96,7 @@
 }
 .export-modal .export-cycle-options {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
     padding: 3px;
     border: 1px solid var(--export-line);

@@ -15,6 +15,7 @@ final readonly class MonthlyReportFilter
     public static function fromArray(array $input): self
     {
         $values = Validator::make($input, [
+            'summary_grouping' => ['sometimes', 'required', 'in:family,family_cv'],
             'customer_ids' => ['sometimes', 'array', 'max:1000'],
             'customer_ids.*' => ['required', 'integer', 'min:1', 'max:2147483647', 'distinct'],
             'model_ids' => ['sometimes', 'array', 'max:1000'],
@@ -35,6 +36,17 @@ final readonly class MonthlyReportFilter
             ]);
         }
 
+        if (isset($values['summary_grouping'])) {
+            $first = (int) substr($values['start_period'], 0, 4) * 12 + (int) substr($values['start_period'], 5, 2);
+            $last = (int) substr($values['end_period'], 0, 4) * 12 + (int) substr($values['end_period'], 5, 2);
+            if ($first < 13 || $last - $first >= 16379) {
+                throw ValidationException::withMessages(['end_period' => 'Rentang bulan di luar kapasitas Excel.']);
+            }
+            if ($values['summary_grouping'] === 'family' && ! empty($values['cv_ids'])) {
+                throw ValidationException::withMessages(['cv_ids' => 'CV hanya digunakan pada pengelompokan Family & CV.']);
+            }
+        }
+
         foreach (['customer_ids', 'model_ids', 'cv_ids', 'snapshot_version_ids'] as $key) {
             $values[$key] = array_map(intval(...), array_values($values[$key] ?? []));
             sort($values[$key], SORT_NUMERIC);
@@ -49,7 +61,7 @@ final readonly class MonthlyReportFilter
     {
         Gate::forUser($actor)->authorize(Permission::SelectExportFilters->value);
         Gate::forUser($actor)->authorize(
-            ($this->values['cv_ids'] ?? []) === []
+            ($this->values['cv_ids'] ?? []) === [] && ($this->values['summary_grouping'] ?? null) !== 'family_cv'
                 ? Permission::ExportAll->value
                 : Permission::ExportByCv->value,
         );

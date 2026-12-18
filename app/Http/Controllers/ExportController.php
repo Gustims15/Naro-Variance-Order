@@ -9,6 +9,7 @@ use App\Support\Exports\ExportFilter;
 use App\Support\Exports\ExportScope;
 use App\Support\Exports\ExportWorkflow;
 use App\Support\Monthly\MonthlyReportDataProvider;
+use App\Support\Monthly\MonthlyReportFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -18,6 +19,19 @@ final class ExportController extends Controller
     public function store(Request $request, ExportWorkflow $workflow)
     {
         $reportPeriod = $request->input('report_period', 'weekly');
+        if ($reportPeriod === 'monthly_summary') {
+            $input = $request->validate([
+                'submission_key' => ['required', 'uuid'],
+                'report_type' => ['required', 'in:MONTHLY_SUMMARY'],
+                'summary_grouping' => ['required', 'in:family,family_cv'],
+            ]) + $request->only(['customer_ids', 'model_ids', 'families', 'cv_ids', 'start_period', 'end_period']);
+            // Share the existing monthly queue/artifact protocol. The report type
+            // and grouping distinguish summary requests from the detail workbook.
+            $input['report_period'] = 'monthly';
+            $batch = $workflow->submit($request->user(), $input);
+
+            return response()->json($workflow->status($request->user(), $batch), 202)->header('Cache-Control', 'no-store');
+        }
         if ($reportPeriod === 'monthly') {
             $input = $request->validate([
                 'submission_key' => ['required', 'uuid'],
@@ -94,20 +108,47 @@ final class ExportController extends Controller
     public function options(Request $request)
     {
         $input = $request->validate([
-            'kind' => ['required', 'in:carmakers,models,products,cvs,families,years,months'],
-            'report_period' => ['sometimes', 'in:weekly,monthly'],
+            'kind' => ['required', 'in:carmakers,models,products,cvs,families,years,months,periods'],
+            'report_period' => ['sometimes', 'in:weekly,monthly,monthly_summary'],
             'customer_ids' => ['sometimes', 'array', 'max:1000'],
             'customer_ids.*' => ['integer', 'min:1', 'max:2147483647'],
             'model_ids' => ['sometimes', 'array', 'max:1000'],
             'model_ids.*' => ['integer', 'min:1', 'max:2147483647'],
             'families' => ['sometimes', 'array', 'max:1000'],
             'families.*' => ['required', 'string', 'max:100'],
+            'summary_grouping' => ['sometimes', 'in:family,family_cv'],
+            'start_period' => ['sometimes', 'regex:/\A\d{4}-(0[1-9]|1[0-2])\z/'],
+            'end_period' => ['sometimes', 'regex:/\A\d{4}-(0[1-9]|1[0-2])\z/'],
             'time_chart_year' => ['sometimes', 'integer', 'min:1', 'max:32767'],
             'time_chart_month' => ['sometimes', 'integer', 'between:1,12'],
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => ['nullable', 'date_format:Y-m-d'],
             'search' => ['nullable', 'string', 'max:100'], 'after' => ['nullable', 'string', 'max:100'],
         ]);
+        if (($input['report_period'] ?? 'weekly') === 'monthly_summary') {
+            if (! in_array($input['kind'], ['carmakers', 'models', 'periods', 'families', 'cvs'], true)) {
+                throw ValidationException::withMessages(['kind' => 'Pilihan filter Monthly Summary tidak valid.']);
+            }
+            $input['summary_grouping'] ??= 'family';
+            if (in_array($input['kind'], ['families', 'cvs'], true)) {
+                if (empty($input['start_period']) || empty($input['end_period'])) {
+                    throw ValidationException::withMessages(['start_period' => 'Pilih bulan awal dan akhir.']);
+                }
+                MonthlyReportFilter::fromArray($input);
+            } else {
+                unset($input['start_period'], $input['end_period']);
+            }
+            if ($input['kind'] === 'cvs' && $input['summary_grouping'] !== 'family_cv') {
+                throw ValidationException::withMessages(['kind' => 'CV hanya tersedia pada mode Family & CV.']);
+            }
+
+            return response()->json(['data' => $this->monthlyOptions($input)])->header('Cache-Control', 'no-store');
+        }
+        // Prevent summary-only inputs from changing existing monthly option queries.
+        unset($input['summary_grouping'], $input['start_period'], $input['end_period']);
+        if ($input['kind'] === 'periods') {
+            throw ValidationException::withMessages(['kind' => 'Rentang bulan hanya untuk Monthly Summary.']);
+        }
         if (($input['report_period'] ?? 'weekly') === 'monthly') {
             if ($input['kind'] === 'products') {
                 throw ValidationException::withMessages(['kind' => 'Daftar produk tidak digunakan pada filter Monthly.']);
@@ -171,6 +212,14 @@ final class ExportController extends Controller
         if ($input['kind'] === 'models') {
             return $base->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
                 ->distinct()->orderBy('model.CarModelName')->get(['model.Id as id', 'model.CarModelName as label'])->all();
+        }
+        if ($input['kind'] === 'periods') {
+            return $base->distinct()->orderBy('period.TimeChartYear')->orderBy('period.TimeChartMonth')
+                ->get(['period.TimeChartYear as year', 'period.TimeChartMonth as month'])
+                ->map(static fn (object $row): array => [
+                    'id' => sprintf('%04d-%02d', $row->year, $row->month),
+                    'label' => sprintf('%04d-%02d', $row->year, $row->month),
+                ])->all();
         }
         if ($input['kind'] === 'years') {
             return $base->distinct()->orderBy('period.TimeChartYear')->get(['period.TimeChartYear as id'])

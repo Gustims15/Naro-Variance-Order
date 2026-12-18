@@ -92,6 +92,7 @@ export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', e
 
     return {
         ids: selected.ids, close, open,
+        setEmptyMeansAll(value) { emptyMeansAll = Boolean(value); refresh(); },
         setDisabled(disabled) { trigger.disabled = disabled; if (disabled) close(); },
         setOptions(items, preferred) {
             options = [...new Map(items.map(item => {

@@ -96,9 +96,10 @@ final class CleanupExports implements ShouldQueue
             }
             $name = $file->getFilename();
             if (preg_match('/\A(?:rows-|xlsx-|monthly-)[a-f0-9]{32}\.tmp\z/D', $name)
+                || preg_match('/\A(?:monthly-summary-[a-f0-9]{32}\.xlsx\.tmp|monthly-summary-batch-[a-f0-9]{32}\.zip\.tmp)\z/D', $name)
                 || preg_match('/\A(?:batch|monthly-batch)-[a-f0-9]{32}\.zip\.tmp\z/D', $name)) {
                 unlink($file->getPathname());
-            } elseif (preg_match('/\A(?:(?:customer|carmaker)-\d+-[a-f0-9]{32}\.xlsx|monthly-[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-batch-[a-f0-9]{32}\.zip)\z/D', $name)) {
+            } elseif (preg_match('/\A(?:(?:customer|carmaker)-\d+-[a-f0-9]{32}\.xlsx|monthly-(?:summary-)?[a-f0-9]{32}\.xlsx|batch-[a-f0-9]{32}\.zip|monthly-(?:summary-)?batch-[a-f0-9]{32}\.zip)\z/D', $name)) {
                 $candidates[] = 'exports/'.$name;
             }
         }

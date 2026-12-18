@@ -68,7 +68,7 @@ final class ExportWorkflow
         $filter = MonthlyReportFilter::fromArray($input);
         $filter->authorize($actor);
         $key = $input['submission_key'];
-        $type = 'MONTHLY';
+        $type = isset($filter->values['summary_grouping']) ? 'MONTHLY_SUMMARY' : 'MONTHLY';
         $digest = hash('sha256', json_encode([$filter->values, 'monthly', $type], JSON_THROW_ON_ERROR));
 
         return DB::transaction(function () use ($actor, $filter, $type, $key, $digest): string {

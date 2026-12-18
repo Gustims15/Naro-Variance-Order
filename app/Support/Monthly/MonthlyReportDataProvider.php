@@ -11,25 +11,32 @@ use Illuminate\Support\Facades\Gate;
 
 final class MonthlyReportDataProvider
 {
-    public static function monthlyOrderRows(array $filters, array $carmakerScope = []): Builder
+    public static function monthlyOrderRows(array $filters, array $carmakerScope = [], array $snapshotVersionIds = []): Builder
     {
+        $summary = isset($filters['summary_grouping']);
+        $detailJoin = $summary ? 'leftJoin' : 'join';
         $query = DB::table('dbo.SnapshotProducts as p')
             ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'p.SnapshotWorksheetId')
             ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'worksheet.SnapshotVersionId')
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
             ->join('dbo.SnapshotPeriods as period', 'period.SnapshotWorksheetId', '=', 'worksheet.Id')
-            ->join('dbo.SnapshotOrderDetails as detail', function ($join): void {
+            ->$detailJoin('dbo.SnapshotOrderDetails as detail', function ($join): void {
                 $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
                     ->on('detail.SnapshotProductId', '=', 'p.Id')
                     ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
             })
-            ->where('v.IsActive', true)
             ->where('v.IsDeleted', false)
             ->where('b.IsDeleted', false)
             ->where('b.Status', 'COMPLETED')
             ->whereNotNull('period.TimeChartYear')
             ->whereNotNull('period.TimeChartMonth');
+
+        if ($snapshotVersionIds === []) {
+            $query->where('v.IsActive', true);
+        } else {
+            $query->whereIntegerInRaw('v.Id', $snapshotVersionIds);
+        }
 
         $carmakerIds = $filters['customer_ids'] ?? [];
         if ($carmakerIds === []) {
@@ -46,6 +53,18 @@ final class MonthlyReportDataProvider
             $query->whereIn('p.Family', $filters['families']);
         }
 
+        if ($summary) {
+            self::applySummaryCycle($query);
+            if (isset($filters['start_period'], $filters['end_period'])) {
+                $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [
+                    (int) str_replace('-', '', $filters['start_period']),
+                    (int) str_replace('-', '', $filters['end_period']),
+                ]);
+            }
+
+            return $query;
+        }
+
         $year = $filters['time_chart_year'] ?? (
             isset($filters['start_period']) ? (int) substr($filters['start_period'], 0, 4) : null
         );
@@ -60,6 +79,33 @@ final class MonthlyReportDataProvider
         }
 
         return $query;
+    }
+
+    /**
+     * Monthly Summary only: resolve the cycle from the worksheet period whose
+     * SR Issue Date matches the snapshot date. One anchor per worksheet/date;
+     * exclude ambiguous anchors rather than multiplying original quantities.
+     * Shared by filter options, manifest pinning, timeline and totals.
+     */
+    public static function applySummaryCycle(Builder $query, string $worksheet = 'worksheet'): Builder
+    {
+        $anchors = DB::table('dbo.SnapshotPeriods')
+            ->groupBy('SnapshotWorksheetId', 'SrIssueDate')
+            ->select(['SnapshotWorksheetId', 'SrIssueDate'])
+            ->selectRaw('MAX(TimeChartYear) AS CycleYear, MAX(TimeChartMonth) AS CycleMonth, MAX(TimeChartWeek) AS CycleWeek')
+            ->havingRaw('COUNT_BIG(*) = 1');
+
+        return $query->joinSub($anchors, 'summary_anchor', function ($join) use ($worksheet): void {
+            $join->on('summary_anchor.SnapshotWorksheetId', '=', $worksheet.'.Id')
+                ->on('summary_anchor.SrIssueDate', '=', 's.SnapshotDate');
+        })
+            ->where('summary_anchor.CycleYear', '>=', 1)
+            ->whereBetween('summary_anchor.CycleMonth', [1, 12])
+            ->whereBetween('summary_anchor.CycleWeek', [1, 6])
+            ->whereBetween('period.TimeChartMonth', [1, 12])->where('period.TimeChartYear', '>=', 1)
+            ->whereRaw('((period.TimeChartYear - summary_anchor.CycleYear) * 12 + period.TimeChartMonth - summary_anchor.CycleMonth) BETWEEN 0 AND ?', [
+                MonthlySummaryRows::MAX_CYCLE_MONTHS - 1,
+            ]);
     }
 
     /**

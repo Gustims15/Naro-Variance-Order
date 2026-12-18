@@ -22,6 +22,7 @@
                     <div class="export-cycle-options">
                         <label><input type="radio" name="report_period" value="weekly" checked><span>Weekly Report</span></label>
                         <label><input type="radio" name="report_period" value="monthly"><span>Monthly Report</span></label>
+                        <label><input type="radio" name="report_period" value="monthly_summary"><span>Monthly Summary</span></label>
                     </div>
                 </fieldset>
 
@@ -92,6 +93,31 @@
                             </select>
                         </div>
                     </div>
+                </fieldset>
+
+                <fieldset class="export-period-row" id="summaryPeriodFilters" hidden disabled>
+                    <legend class="export-sr-only">Rentang TIME CHART MONTH</legend>
+                    <div class="form-grid export-grid">
+                        <div class="field">
+                            <label for="exportSummaryStart">Bulan Awal</label>
+                            <select class="form-control" id="exportSummaryStart" required disabled>
+                                <option value="">Pilih bulan awal</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="exportSummaryEnd">Bulan Akhir</label>
+                            <select class="form-control" id="exportSummaryEnd" required disabled>
+                                <option value="">Pilih bulan akhir</option>
+                            </select>
+                        </div>
+                    </div>
+                </fieldset>
+                <fieldset class="export-scope field" id="summaryGroupingFilters" hidden disabled>
+                    <label for="exportSummaryGrouping">Pengelompokan Laporan</label>
+                    <select class="form-control" id="exportSummaryGrouping" name="summary_grouping">
+                        <option value="family">Family</option>
+                        <option value="family_cv">Family &amp; CV</option>
+                    </select>
                 </fieldset>
 
                 <div class="field">
