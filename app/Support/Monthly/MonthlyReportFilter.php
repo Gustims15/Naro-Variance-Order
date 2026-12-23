@@ -12,10 +12,21 @@ final readonly class MonthlyReportFilter
 {
     private function __construct(public array $values) {}
 
+    public static function isSummary(array $input): bool
+    {
+        return ($input['report_period'] ?? null) === 'monthly_summary'
+            || ($input['report_type'] ?? $input['ReportType'] ?? null) === 'MONTHLY_SUMMARY';
+    }
+
     public static function fromArray(array $input): self
     {
+        $summary = self::isSummary($input);
+        // Old stored summary requests may represent a different report and
+        // different permission scope. Never silently regenerate or reauthorize.
+        if ($summary && isset($input['ReportType']) && ! isset($input['report_type'])) {
+            throw ValidationException::withMessages(['export' => 'Monthly Summary lama. Silakan export ulang.']);
+        }
         $values = Validator::make($input, [
-            'summary_grouping' => ['sometimes', 'required', 'in:family,family_cv'],
             'customer_ids' => ['sometimes', 'array', 'max:1000'],
             'customer_ids.*' => ['required', 'integer', 'min:1', 'max:2147483647', 'distinct'],
             'model_ids' => ['sometimes', 'array', 'max:1000'],
@@ -36,18 +47,20 @@ final readonly class MonthlyReportFilter
             ]);
         }
 
-        if (isset($values['summary_grouping'])) {
+        if ($summary) {
+            $values['report_type'] = 'MONTHLY_SUMMARY';
             $first = (int) substr($values['start_period'], 0, 4) * 12 + (int) substr($values['start_period'], 5, 2);
             $last = (int) substr($values['end_period'], 0, 4) * 12 + (int) substr($values['end_period'], 5, 2);
             if ($first < 13 || $last - $first >= 16379) {
                 throw ValidationException::withMessages(['end_period' => 'Rentang bulan di luar kapasitas Excel.']);
             }
-            if ($values['summary_grouping'] === 'family' && ! empty($values['cv_ids'])) {
-                throw ValidationException::withMessages(['cv_ids' => 'CV hanya digunakan pada pengelompokan Family & CV.']);
+            if (! empty($values['cv_ids'])) {
+                throw ValidationException::withMessages(['cv_ids' => 'CV tidak digunakan pada Monthly Summary.']);
             }
+            unset($values['cv_ids']);
         }
 
-        foreach (['customer_ids', 'model_ids', 'cv_ids', 'snapshot_version_ids'] as $key) {
+        foreach (['customer_ids', 'model_ids', ...($summary ? [] : ['cv_ids']), 'snapshot_version_ids'] as $key) {
             $values[$key] = array_map(intval(...), array_values($values[$key] ?? []));
             sort($values[$key], SORT_NUMERIC);
         }
@@ -61,7 +74,7 @@ final readonly class MonthlyReportFilter
     {
         Gate::forUser($actor)->authorize(Permission::SelectExportFilters->value);
         Gate::forUser($actor)->authorize(
-            ($this->values['cv_ids'] ?? []) === [] && ($this->values['summary_grouping'] ?? null) !== 'family_cv'
+            ($this->values['cv_ids'] ?? []) === []
                 ? Permission::ExportAll->value
                 : Permission::ExportByCv->value,
         );

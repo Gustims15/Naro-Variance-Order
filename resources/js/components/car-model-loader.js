@@ -174,9 +174,9 @@ export function createCarModelLoader({
                     ? `${model.name} — ${model.customer_name}`
                     : model.name;
 
-                fragment.appendChild(
-                    new Option(label, String(model.id))
-                );
+                const option = new Option(label, String(model.id));
+                option.dataset.name = model.name;
+                fragment.appendChild(option);
             }
 
             select.appendChild(fragment);

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\Permission;
 use App\Models\CarMaker;
+use App\Models\CarModel;
 use App\Support\Dashboard\DashboardCache;
 use App\Support\Dashboard\DashboardRead;
 use Carbon\CarbonImmutable;
@@ -74,6 +75,15 @@ class DashboardController extends Controller
             ->select(['Id', 'CarMakerName', 'IsActive'])
             ->availableForReporting()->orderBy('CarMakerName')->orderBy('Id')->get();
 
-        return view('dashboard.index', ['carmakers' => $carmakers]);
+        // Initial navbar names use the same reportable master scope as the
+        // existing CarLane selector. No extra browser request on first paint.
+        $dashboardCarLaneNames = CarModel::query()
+            ->whereIntegerInRaw('CarMakerId', $carmakers->modelKeys())
+            ->orderBy('CarModelName')->pluck('CarModelName')->unique()->values();
+
+        return view('dashboard.index', [
+            'carmakers' => $carmakers,
+            'dashboardCarLaneNames' => $dashboardCarLaneNames,
+        ]);
     }
 }

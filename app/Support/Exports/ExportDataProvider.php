@@ -72,7 +72,15 @@ final class ExportDataProvider
             $filter->values['mode'], json_encode($filter->values['cv_ids'] ?? [], JSON_THROW_ON_ERROR),
             json_encode($filter->values['families'] ?? [], JSON_THROW_ON_ERROR)];
 
-        foreach ($this->materializedBatches($bindings, $batchSize, $reportOnly) as $rows) {
+        $workbookStart = $reportOnly ? $filter->values['start_date'] : null;
+        $type = $request->FilterParameters['ReportType'] ?? '';
+        if (in_array($type, FirstOccurrence::TYPES, true)) {
+            if (empty($manifest['FirstHistory'])) {
+                throw new LogicException('Missing pinned product history.');
+            }
+            $bindings[] = json_encode($manifest['FirstHistory'], JSON_THROW_ON_ERROR);
+        }
+        foreach ($this->materializedBatches($bindings, $batchSize, $reportOnly, $workbookStart, $type) as $rows) {
             foreach ($rows as $row) {
                 $row->CarMakerId = (int) $request->CarMakerId;
                 $row->CarMakerName = $manifest['CustomerName'];
@@ -84,14 +92,22 @@ final class ExportDataProvider
         }
     }
 
-    private function materializedBatches(array $bindings, int $batchSize, bool $reportOnly = false): Generator
+    private function materializedBatches(array $bindings, int $batchSize, bool $reportOnly = false, ?string $workbookStart = null, string $type = ''): Generator
     {
         $queryStarted = hrtime(true);
 
         $pdo = DB::connection()->getPdo();
         $statement = null;
         try {
-            $statement = $pdo->prepare($this->sql($reportOnly));
+            $sql = $this->sql($reportOnly);
+            if ($reportOnly && $workbookStart !== null) {
+                $sql = $this->workbookSql();
+                $bindings[] = $workbookStart;
+            }
+            if (in_array($type, FirstOccurrence::TYPES, true)) {
+                $sql = FirstOccurrence::restrict($sql, $type);
+            }
+            $statement = $pdo->prepare($sql);
             foreach ($bindings as $index => $value) {
                 $statement->bindValue($index + 1, $value, is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR);
             }
@@ -130,7 +146,7 @@ final class ExportDataProvider
                 $statement?->closeCursor();
             } finally {
                 try {
-                    $pdo->exec('DROP TABLE IF EXISTS #ExportEntries, #ExportEntryKeys, #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
+                    $pdo->exec('DROP TABLE IF EXISTS #FirstCandidates, #FirstHistory, #FirstSeen, #FirstActivity, #FirstEvents, #ExportEntries, #ExportEntryKeys, #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
                     #ExportSelected, #ExportIdentities, #ExportFamilies, #ExportCvs, #ExportProducts, #ExportModels, #ExportManifest');
                 } finally {
                     $this->queryNanoseconds += hrtime(true) - $cleanupStarted;
@@ -397,6 +413,97 @@ final class ExportDataProvider
                 VarianceQty, ActualForecastQty, ActualQty, PreviousQty FROM #ExportResult', $sql);
 
         return $this->optimizeReportSql($sql);
+    }
+
+    /**
+     * Renderer-only projection. Keep the original SQL for other consumers
+     * and for an exact regression comparison against the candidate.
+     */
+    private function workbookSql(): string
+    {
+        $sql = $this->sql(true);
+
+        // The renderer alone may suppress review comments for ordinary horizon
+        // expansion/rollover. Never modify the persisted VarianceResults.
+        $selectedIndex = 'CREATE CLUSTERED INDEX IX_ExportSelected ON #ExportSelected(ProductId, ResultId);';
+        if (substr_count($sql, $selectedIndex) !== 1) {
+            throw new LogicException('Unexpected workbook review scope.');
+        }
+        $sql = str_replace($selectedIndex, $selectedIndex."\n".$this->periodOnlyReviewSql(), $sql);
+
+        // ExcelReportGenerator already skips non-null SR dates before the
+        // selected start, for all entry kinds. Filter after the LEFT JOIN,
+        // not inside its ON clause, to avoid inventing an empty entry.
+        // Keep ProductSortOrder computed over the original selected products.
+        $joinEnd = 'AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId;';
+        if (substr_count($sql, $joinEnd) !== 1) {
+            throw new LogicException('Unexpected workbook entry join.');
+        }
+        $sql = str_replace($joinEnd, 'AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId
+            WHERE e.SrIssueDate IS NULL OR e.SrIssueDate >= CONVERT(date, ?);', $sql);
+
+        // Retain every field used by the renderer, including Actual event
+        // identity and ETD (used to build columns for ORDER_VARIANCE).
+        // Do not remove event joins: their existing row multiplicity matters.
+        $oldProjection = <<<'SQL'
+SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,
+                SourceCarName, CvCode, Family, SnapshotDate, Classification, ReviewReason,
+                SrNumber, EtdPort, OriginalQty, OriginalCum, SrIssueDate, ActualUntilDate,
+                ActualSnapshotVersionId, ActualVarianceDetailId, ActualEtdPort, ActualClassification,
+                VarianceQty, ActualForecastQty, ActualQty, PreviousQty FROM ExportResultRows
+SQL;
+        $newProjection = <<<'SQL'
+SELECT CarModelId, CarModelName, ProductNo, SnapshotVersionId, ProductId, EntryKind, OrderDetailId,
+                SourceCarName, CvCode, Family, SnapshotDate, Classification, ReviewReason,
+                SrNumber, EtdPort, OriginalQty, OriginalCum, SrIssueDate, ActualUntilDate,
+                ActualVarianceDetailId, ActualEtdPort FROM ExportResultRows
+SQL;
+        if (substr_count($sql, $oldProjection) !== 1) {
+            throw new LogicException('Unexpected workbook final projection.');
+        }
+        $sql = str_replace($oldProjection, $newProjection, $sql);
+        if (substr_count($sql, '?') !== 8) {
+            throw new LogicException('Unexpected workbook SQL parameter count.');
+        }
+
+        return $sql;
+    }
+
+    private function periodOnlyReviewSql(): string
+    {
+        // Aggregate only distinct selected review results before expanding to
+        // order rows. A missing period must contain valid Qty/Cum on its
+        // existing side, and the new snapshot must introduce a period.
+        // Keep removal-only, missing values, absent details and other reasons.
+        $sql = <<<'SQL'
+            ;WITH ReviewCandidates AS (
+                SELECT DISTINCT ResultId FROM #ExportSelected
+                WHERE Classification = 'NEEDS_REVIEW'
+                    AND ReviewReason = 'PERIOD_OR_QTY_MISSING'
+                    AND PreviousProductId IS NOT NULL AND LatestProductId IS NOT NULL
+            ), PeriodOnly AS (
+                SELECT d.VarianceResultId
+                FROM ReviewCandidates c
+                JOIN dbo.VarianceDetails d ON d.VarianceResultId = c.ResultId
+                LEFT JOIN dbo.SnapshotOrderDetails old ON old.Id = d.PreviousOrderDetailId
+                LEFT JOIN dbo.SnapshotOrderDetails latest ON latest.Id = d.LatestOrderDetailId
+                GROUP BY d.VarianceResultId
+                HAVING MAX(CASE WHEN d.ComparisonStatus = 'PERIOD_MISSING'
+                    AND d.PreviousOrderDetailId IS NULL AND latest.Id IS NOT NULL
+                    THEN 1 ELSE 0 END) = 1
+                    AND MAX(CASE WHEN d.ComparisonStatus NOT IN ('PERIOD_MISSING', 'INCREASED', 'DECREASED', 'UNCHANGED')
+                        OR (d.PreviousOrderDetailId IS NOT NULL AND (old.Id IS NULL OR old.OriginalQty IS NULL OR old.OriginalCum IS NULL))
+                        OR (d.LatestOrderDetailId IS NOT NULL AND (latest.Id IS NULL OR latest.OriginalQty IS NULL OR latest.OriginalCum IS NULL))
+                        OR (old.Id IS NULL AND latest.Id IS NULL)
+                        THEN 1 ELSE 0 END) = 0
+            )
+            UPDATE s SET ReviewReason = '__PERIOD_ONLY__'
+            FROM #ExportSelected s
+            JOIN PeriodOnly p ON p.VarianceResultId = s.ResultId
+            WHERE s.Classification = 'NEEDS_REVIEW' AND s.ReviewReason = 'PERIOD_OR_QTY_MISSING';
+            SQL;
+
+        return str_replace('__PERIOD_ONLY__', WeeklyReviewComment::PERIOD_ONLY_REASON, $sql);
     }
 
     private function optimizeReportSql(string $sql): string

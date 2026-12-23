@@ -20,11 +20,30 @@ final class ExportQueue
 
     public const int TEMPORARY_RETENTION_MINUTES = 60;
 
+    public const int DOWNLOAD_RETENTION_MINUTES = 5;
+
     public static function command(): array
     {
-        return [PHP_BINARY, '-d', 'memory_limit='.self::MEMORY.'M', base_path('artisan'), 'queue:work',
-            self::CONNECTION, '--queue='.self::QUEUE, '--sleep=2', '--memory=320', '--timeout=0',
-            '--tries=3', '--max-jobs=10', '--json', '--no-interaction'];
+        return [
+            PHP_BINARY,
+            '-d',
+            'memory_limit='.self::MEMORY.'M',
+            '-d',
+            'opcache.enable_cli=1',
+            '-d',
+            'opcache.jit=disable',
+            base_path('artisan'),
+            'queue:work',
+            self::CONNECTION,
+            '--queue='.self::QUEUE,
+            '--sleep=2',
+            '--memory=96',
+            '--timeout=0',
+            '--tries=3',
+            '--max-jobs=1',
+            '--json',
+            '--no-interaction',
+        ];
     }
 
     public static function push(object $job, int $delay = 0): void

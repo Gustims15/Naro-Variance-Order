@@ -1,24 +1,11 @@
+import { renderOrderFamily } from '../components/dashboard-order-family';
 import { initDashboardExport } from './dashboard-export';
 import { createCarModelLoader } from '../components/car-model-loader';
+import { importAxisLabels } from '../components/dashboard-import-dates';
+import { dashboardSelectionLabel, dashboardPeriodLabel, forecastActualFields as actualFields, forecastActualColorTokens, dashboardKpiPercent, dashboardSignedQty as signed, orderVarianceFields as varianceFields, dashboardPlotFields, dashboardVarianceBarLabel, dashboardVariancePlotBounds } from '../components/dashboard-presentation';
 
 const quantity = new Intl.NumberFormat('id-ID', {
     maximumFractionDigits: 3
-});
-
-const signed = new Intl.NumberFormat('id-ID', {
-    maximumFractionDigits: 3,
-    signDisplay: 'exceptZero'
-});
-
-const percent = new Intl.NumberFormat('id-ID', {
-    style: 'percent',
-    maximumFractionDigits: 2,
-    signDisplay: 'exceptZero'
-});
-
-const sharePercent = new Intl.NumberFormat('id-ID', {
-    style: 'percent',
-    maximumFractionDigits: 2
 });
 
 const compact = new Intl.NumberFormat('id-ID', {
@@ -30,12 +17,6 @@ const dateFormat = new Intl.DateTimeFormat('id-ID', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
-    timeZone: 'UTC'
-});
-
-const axisDateFormat = new Intl.DateTimeFormat('id-ID', {
-    day: '2-digit',
-    month: 'short',
     timeZone: 'UTC'
 });
 
@@ -62,132 +43,11 @@ function weekLabel(week) {
     return dateFormat.format(start) + ' – ' + dateFormat.format(end);
 }
 
-function renderDistribution(container, distribution) {
-    const categories = [
-        ['INCREASED', 'Meningkat', '#15966e'],
-        ['DECREASED', 'Menurun', '#db515d'],
-        ['UNCHANGED', 'Tetap', '#a7b8d2'],
-        ['MIXED', 'Campuran', '#4982e9'],
-        ['NEW_ORDER', 'Order baru', '#345ab5'],
-        ['BASELINE', 'Baseline', '#cbd5e1'],
-        ['RETAIN', 'Tidak muncul lagi', '#78716c'],
-        ['NEEDS_REVIEW', 'Perlu ditinjau', '#7c5c9e'],
-        ['NOT_COMPARABLE', 'Tidak sebanding', '#7c5c9e'],
-        ['MISSING_ORDER', 'Tidak muncul lagi', '#78716c'],
-        ['NO_COMPARATOR', 'Tanpa pembanding', '#cbd5e1'],
-        ['NO_ENDPOINT_DATA', 'Tidak ada di pembanding', '#94a3b8'],
-    ];
-
-    const known = new Set(
-        categories.map(([key]) => key)
-    );
-
-    const items = categories.map(([key, label, color]) => ({
-        label,
-        color,
-        count: Number(distribution[key] || 0),
-    })).filter(item => item.count > 0);
-
-    const other = Object.entries(distribution)
-        .filter(([key]) => !known.has(key))
-        .reduce((sum, [, count]) => sum + Number(count), 0);
-
-    if (other > 0) {
-        items.push({
-            label: 'Lainnya',
-            color: '#475569',
-            count: other
-        });
-    }
-
-    const total = items.reduce(
-        (sum, item) => sum + item.count,
-        0
-    );
-
-    if (!total) {
-        container.textContent = 'Belum ada variance completed.';
-        return;
-    }
-
-    let offset = 0;
-
-    const stops = items.map(item => {
-        const start = offset;
-
-        offset += item.count / total * 100;
-
-        return item.color + ' ' + start + '% ' + offset + '%';
-    });
-
-    const chart = element('div', 'dashboard-distribution');
-    const donut = element('div', 'dashboard-donut');
-
-    donut.style.background =
-        'conic-gradient(' + stops.join(', ') + ')';
-
-    donut.setAttribute('aria-hidden', 'true');
-
-    const center = element('div', 'dashboard-donut-center');
-
-    center.append(
-        element('strong', '', quantity.format(total)),
-        element('small', '', 'Produk Dianalisis')
-    );
-
-    donut.append(center);
-
-    const list = element('ul', 'dashboard-dist-list');
-
-    for (const item of items) {
-        const row = element('li');
-        const label = element('span', 'dashboard-dist-label');
-        const dot = element('i', 'legend-dot');
-
-        dot.style.setProperty('--dot-color', item.color);
-        dot.setAttribute('aria-hidden', 'true');
-
-        label.append(
-            dot,
-            element('span', '', item.label)
-        );
-
-        const values = element('span', 'dashboard-dist-values');
-
-        values.append(
-            element('strong', '', quantity.format(item.count)),
-            element(
-                'span',
-                'dashboard-share',
-                sharePercent.format(item.count / total)
-            )
-        );
-
-        row.append(label, values);
-        list.append(row);
-    }
-
-    chart.append(donut, list);
-    container.replaceChildren(chart);
-}
-
 const monthFormat = new Intl.DateTimeFormat('id-ID', { month: 'long', timeZone: 'UTC' });
 const orderFields = [['qty', 'Order Qty']];
-const weeklyOrderFields = [...orderFields, ['snapshots', 'Snapshot']];
 const comparableOrderFields = [['qty', 'Qty Produk Sebanding']];
-const observationBasis = {
-    paired: 'Sebanding',
-    independent: 'Tanpa pasangan',
-    unavailable: 'Tidak tersedia',
-};
-const basisFormat = { format: value => observationBasis[value] || '—' };
-const actualFields = [
-    ['actual', 'Actual Qty'], ['forecast', 'Forecast Qty'], ['compared', 'Data sebanding'],
-    ['actual_count', 'Produk Actual'], ['forecast_count', 'Produk Forecast'], ['basis', 'Status', basisFormat],
-];
-const varianceFields = [['variance', 'Variance Qty', signed], ['rate', 'Perubahan', percent]];
 const hasPlotData = (rows, fields) => Boolean(rows?.some(row =>
-    (fields === actualFields ? fields.slice(0, 2) : fields.slice(0, 1))
+    dashboardPlotFields(fields)
         .some(([key]) => row[key] != null && Number.isFinite(Number(row[key])))));
 const rowLabel = row => row.label || (row.week ? weekLabel(row.date) : formatDate(row.date));
 
@@ -197,7 +57,7 @@ function dateTable(rows, fields) {
     const scroll = element('div', 'dashboard-table-scroll');
     const table = element('table', 'dashboard-data-table');
     const header = table.createTHead().insertRow();
-    for (const label of ['Periode', ...fields.map(([, label]) => label)]) {
+    for (const label of ['Periode', 'ETD PORT', 'SR ISSUE DATE', ...fields.map(([, label]) => label)]) {
         const th = element('th', '', label);
         th.scope = 'col';
         header.append(th);
@@ -206,6 +66,9 @@ function dateTable(rows, fields) {
     for (const row of rows) {
         const tr = body.insertRow();
         tr.insertCell().textContent = rowLabel(row);
+        const dates = importAxisLabels(row);
+        tr.insertCell().textContent = dates.etd;
+        tr.insertCell().textContent = dates.sr;
         for (const [key, , formatter] of fields) {
             tr.insertCell().textContent = format(row[key], formatter);
         }
@@ -227,9 +90,9 @@ function drawPlot(canvas, rows, fields, bars) {
     ctx.font = '11px system-ui, sans-serif';
 
     const style = getComputedStyle(canvas);
-    const colors = (bars ? ['blue', 'sky'] : ['blue'])
+    const colors = (fields === actualFields ? forecastActualColorTokens : ['blue'])
         .map(name => style.getPropertyValue('--dashboard-' + name).trim());
-    const series = (fields === actualFields ? fields.slice(0, 2) : fields.slice(0, 1)).map(([key]) =>
+    const series = dashboardPlotFields(fields).map(([key]) =>
         rows.map(row => row[key] == null ? null : Number(row[key])));
     const values = series.flat().filter(Number.isFinite);
     const low = Math.min(0, ...values);
@@ -239,17 +102,17 @@ function drawPlot(canvas, rows, fields, bars) {
     const step = unit * ([1, 2, 2.5, 5, 10].find(n => n * unit >= raw) || 10);
     const min = Math.floor(low / step) * step;
     const max = Math.ceil(high / step) * step;
-    const left = Math.max(38, ...[min, max].map(n => ctx.measureText(compact.format(n)).width + 11));
+    const left = Math.max(110, ...[min, max].map(n => ctx.measureText(compact.format(n)).width + 11));
     const right = width - 28;
-    const top = 10;
-    const bottom = height - 28;
+    const isVariance = fields === varianceFields;
+    const {top, bottom, dateBottom} = isVariance
+        ? dashboardVariancePlotBounds(values, height)
+        : {top: 10, bottom: height - 50, dateBottom: height - 50};
     const y = value => bottom - (value - min) / (max - min) * (bottom - top);
     const slot = (right - left) / rows.length;
-    const dates = rows.map(row => parseDate(row.date).getTime());
-    const span = dates.at(-1) - dates[0];
-    const xs = dates.map((date, i) => bars || !span || rows[i].label
-        ? left + slot * (i + 0.5)
-        : left + (date - dates[0]) / span * (right - left));
+    // One slot for each existing weekly/monthly point. The header rows align
+    // with the same slots; the wrapper scrolls instead of dropping dates.
+    const xs = rows.map((_, i) => left + slot * (i + 0.5));
 
     ctx.fillStyle = '#61718c';
     ctx.textAlign = 'right';
@@ -265,13 +128,17 @@ function drawPlot(canvas, rows, fields, bars) {
         ctx.fillText(compact.format(n), left - 7, y(n));
     }
     ctx.setLineDash([]);
-    ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    let last = -Infinity;
+    ctx.textAlign = 'left';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText('ETD PORT', 1, dateBottom + 9);
+    ctx.fillText('SR ISSUE DATE', 1, dateBottom + 29);
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
     xs.forEach((x, i) => {
-        if (x - last < 51 || (i > 0 && i < xs.length - 1 && xs.at(-1) - x < 51)) return;
-        ctx.fillText(rows[i].label || axisDateFormat.format(dates[i]), Math.max(25, Math.min(width - 25, x)), bottom + 8);
-        last = x;
+        const labels = importAxisLabels(rows[i]);
+        ctx.fillText(labels.etd, x, dateBottom + 9);
+        ctx.fillText(labels.sr, x, dateBottom + 29);
     });
 
     series.forEach((data, k) => {
@@ -281,10 +148,27 @@ function drawPlot(canvas, rows, fields, bars) {
             data.forEach((value, i) => {
                 if (value == null || !Number.isFinite(value)) return;
                 const x = xs[i] + (series.length === 1 ? -0.5 : k ? 0.07 : -1.07) * size;
-                ctx.fillStyle = fields === varianceFields ? (value < 0 ? '#d44f60' : '#15966e') : colors[k];
+                ctx.fillStyle = fields === varianceFields ? (value === 0 ? '#94a3b8' : value < 0 ? '#d44f60' : '#15966e') : colors[k];
                 ctx.beginPath();
                 ctx.roundRect(x, Math.min(y(value), y(0)), size, Math.max(1, Math.abs(y(value) - y(0))), 2);
                 ctx.fill();
+                if (isVariance) {
+                    const label = dashboardVarianceBarLabel(rows[i]);
+                    if (!label) return;
+                    // Two lines on the outside of each bar, including a true zero.
+                    // The axis reserves separate space above/below and for date labels.
+                    const labelY = value < 0 ? y(value) + 4 : y(value) - 25;
+                    ctx.save();
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'top';
+                    ctx.font = '600 11px system-ui, sans-serif';
+                    ctx.fillStyle = '#14284a';
+                    ctx.fillText(label.qty, xs[i], labelY, slot - 6);
+                    ctx.font = '10px system-ui, sans-serif';
+                    ctx.fillStyle = '#61718c';
+                    ctx.fillText(label.percent, xs[i], labelY + 12, slot - 6);
+                    ctx.restore();
+                }
             });
             return;
         }
@@ -328,12 +212,21 @@ function drawPlot(canvas, rows, fields, bars) {
 
 function mountPlot(container, rows, fields) {
     const bars = fields === actualFields || fields === varianceFields;
+    const viewport = element('div', 'dashboard-trend-viewport');
     const wrapper = element('div', 'dashboard-trend-wrap');
-    const canvas = element('canvas', 'dashboard-trend-canvas');
+    const labels = rows.map(importAxisLabels);
+    const chars = Math.max(5, ...labels.flatMap(item => [item.etd.length, item.sr.length]));
+    // A slot fits all distinct dates, including multi-CarLane ETD changes.
+    const varianceLabelChars = fields === varianceFields
+        ? Math.max(0, ...rows.map(dashboardVarianceBarLabel).filter(Boolean)
+            .flatMap(label => [label.qty.length, label.percent.length]))
+        : 0;
+    wrapper.style.minWidth = (138 + rows.length * Math.max(64, chars * 7 + 14, varianceLabelChars * 7 + 12)) + 'px';
+    const canvas = element('canvas', 'dashboard-trend-canvas' + (fields === varianceFields ? ' dashboard-variance-canvas' : ''));
 
     canvas.setAttribute(
         'aria-label',
-        (fields === actualFields ? 'Actual vs Forecast. ' : fields === varianceFields ? 'Order Variance. ' : 'Order Trend. ') + 'Gunakan panah kiri atau kanan untuk memilih tanggal, atau lihat tabel angka.'
+        (fields === actualFields ? 'Forecast vs Actual. ' : fields === varianceFields ? 'Order Variance. ' : 'Order Trend. ') + 'Gunakan panah kiri atau kanan untuk memilih tanggal, atau lihat tabel angka.'
     );
 
     canvas.setAttribute('tabindex', '0');
@@ -354,7 +247,8 @@ function mountPlot(container, rows, fields) {
 
     wrapper.append(canvas, line, tooltip);
 
-    container.replaceChildren(wrapper);
+    viewport.append(wrapper);
+    container.replaceChildren(viewport);
     if (fields === actualFields) {
         const legend = element('div', 'dashboard-chart-legend');
         for (const [key, label] of fields.slice(0, 2)) {
@@ -363,15 +257,19 @@ function mountPlot(container, rows, fields) {
             legend.append(item);
         }
         container.append(legend);
-        const hasIndependent = rows.some(row => row.basis === 'independent');
-        const partial = rows.some(row => row.basis === 'independent' &&
-            ['actual', 'forecast'].some(key => row[key] != null && row[key + '_count'] < row[key + '_expected']));
-        const message = hasIndependent
-            ? 'Jika ada pasangan, hanya Qty sebanding ditampilkan. Tanpa pasangan: Actual pertama dan Forecast terakhir sebelum Actual (atau terakhir tersedia). Tidak dihitung selisihnya.'
-            : 'Hanya pasangan Qty yang valid. Tanggal tanpa pasangan tidak dihitung.';
-        container.append(element('small', 'dashboard-missing', message +
-            (partial ? ' Sebagian Qty tidak tersedia; angka hanya mencakup produk dengan data valid.' : '')));
+         const hasIndependent = rows.some(row => row.independent_observation);
+        const partial = rows.some(row => row.partial_observation);
 
+        if (hasIndependent) {
+            container.append(element('small', 'dashboard-missing',
+                'Jika ada pasangan, hanya Qty sebanding ditampilkan. Tanpa pasangan: Actual pertama dan Forecast terakhir sebelum Actual (atau terakhir tersedia). Tidak dihitung selisihnya.' +
+                (partial ? ' Sebagian Qty tidak tersedia; angka hanya mencakup produk dengan data valid.' : '')
+            ));
+        }
+
+    }
+    if (fields === varianceFields && rows[0]?.previous_qty == null) {
+        container.append(element('small', 'dashboard-missing', 'Qty minggu sebelumnya belum tersedia.'));
     }
     container.append(dateTable(rows, fields));
 
@@ -411,6 +309,9 @@ function mountPlot(container, rows, fields) {
             'dashboard-tooltip-values'
         );
 
+        const dates = importAxisLabels(row);
+        list.append(element('span', '', 'ETD PORT'), element('strong', '', dates.etd),
+            element('span', '', 'SR ISSUE DATE'), element('strong', '', dates.sr));
         for (const [key, label, formatter] of fields) {
             list.append(element('span', '', label), element('strong', '', format(row[key], formatter)));
         }
@@ -428,18 +329,10 @@ function mountPlot(container, rows, fields) {
 
         const tooltipWidth = tooltip.offsetWidth;
 
-        const proposed =
-            px + 12 + tooltipWidth <= wrapper.clientWidth
-                ? px + 12
-                : px - tooltipWidth - 12;
-
-        tooltip.style.left = Math.max(
-            0,
-            Math.min(
-                proposed,
-                wrapper.clientWidth - tooltipWidth
-            )
-        ) + 'px';
+        const visibleLeft = viewport.scrollLeft;
+        const visibleRight = Math.min(wrapper.clientWidth, visibleLeft + viewport.clientWidth);
+        const proposed = px + 12 + tooltipWidth <= visibleRight ? px + 12 : px - tooltipWidth - 12;
+        tooltip.style.left = Math.max(visibleLeft, Math.min(proposed, visibleRight - tooltipWidth)) + 'px';
     }
 
     function pointer(event) {
@@ -482,6 +375,7 @@ function mountPlot(container, rows, fields) {
     });
 
     canvas.addEventListener('blur', hide);
+    viewport.addEventListener('scroll', hide, { passive: true });
 
     canvas.addEventListener('keydown', event => {
         const keys = [
@@ -550,9 +444,9 @@ export function initDashboardPage() {
     const periodStatus = get('dashboardPeriodStatus');
     const apply = get('applyDashboardFilter');
     const status = get('dashboardStatus');
-    const chartIds = ['orderTrendChart', 'actualForecastChart', 'orderVarianceChart', 'varianceDistributionChart'];
+    const chartIds = ['orderTrendChart', 'actualForecastChart', 'orderVarianceChart', 'orderFamilyChart'];
     const kpis = ['kpiTotalProducts', 'kpiTotalOrderQty', 'kpiNetVariance', 'kpiVarianceRate'];
-    const labels = () => [carmaker, modelType].map(select => select.selectedOptions[0]?.textContent.trim() || '—');
+    const labels = () => [carmaker, modelType].map(dashboardSelectionLabel);
     const mode = () => form.querySelector('[name="dashboard_mode"]:checked').value;
     const dateString = date => date.toISOString().slice(0, 10);
     const monday = value => {
@@ -561,7 +455,7 @@ export function initDashboardPage() {
         return dateString(date);
     };
     const sunday = value => dateString(new Date(parseDate(monday(value)).getTime() + 6 * 86400000));
-    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: ['Semua CarMaker', 'Semua CarLane']};
+    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: [get('dashboardScopeCarMaker').textContent.trim(), get('dashboardScopeCarLane').textContent.trim()]};
     let options = {periods: [], months: []};
     let optionRequest = null;
     let summaryRequest = null;
@@ -664,6 +558,7 @@ export function initDashboardPage() {
     }
 
     function clear(message) {
+        get('orderFamilyContext').textContent = 'Qty SR terakhir';
         plots.forEach(plot => plot.disconnect());
         plots = [];
         chartIds.forEach(id => { get(id).textContent = message; });
@@ -679,21 +574,56 @@ export function initDashboardPage() {
             active.start = data.start || '';
             active.end = data.end || '';
         }
-        const period = monthly ? monthFormat.format(parseDate(active.month + '-01')) + ' ' + active.month.slice(0, 4) :
-            active.start ? formatDate(active.start) + ' – ' + formatDate(active.end) : '—';
-        get('dashboardScope').textContent = [...active.labels, monthly ? 'Monthly' : 'Weekly', period].join(' · ');
-        get('dashboardProductContext').textContent = monthly ? 'Produk pada cakupan bulan laporan' : 'Produk unik pada periode SR terpilih';
+        const makerScope = get('dashboardScopeCarMaker');
+        const laneScope = get('dashboardScopeCarLane');
+        const periodScope = get('dashboardScopePeriod');
+        const period = dashboardPeriodLabel(active);
+        for (const [node, value, description] of [
+            [makerScope, active.labels[0], 'CarMaker'],
+            [laneScope, active.labels[1], 'CarLane'],
+            [periodScope, period, 'Periode'],
+        ]) {
+            node.textContent = value;
+            node.title = value;
+            node.setAttribute('aria-label', description + ': ' + value);
+        }
+        for (const id of ['kpiNetVariance', 'kpiVarianceRate']) {
+            const context = get(id).closest('.dashboard-kpi-card')?.querySelector('.kpi-context');
+            if (context) {
+                context.textContent = 'Total Qty periode · dua snapshot terakhir';
+                context.removeAttribute('title');
+            }
+        }
+        get('dashboardProductContext').textContent = monthly ? 'Produk pada dua snapshot pembanding' : 'Produk unik pada periode SR terpilih';
         const qtyLabel = get('kpiTotalOrderQty').closest('.dashboard-kpi-card')?.querySelector('.kpi-label');
         if (qtyLabel) qtyLabel.textContent = 'Total Order Qty';
-        get('dashboardQtyContext').textContent = monthly ? 'Qty TIME CHART MONTH terpilih' : 'Qty periode SR terpilih · snapshot terakhir';
-        get('trendContext').textContent = monthly ? 'Qty snapshot lengkap terakhir per TIME CHART WEEK' : 'Qty SR pada tiap minggu · snapshot minggu tersebut';
-        get('varianceContext').textContent = monthly ? 'Selisih awal–akhir terverifikasi per TIME CHART WEEK · produk sebanding' : 'Selisih Qty SR tiap minggu terhadap snapshot pembanding';
-        get('distributionContext').textContent = monthly ? 'Perubahan total produk awal–akhir bulan' : 'Klasifikasi seluruh horizon snapshot terakhir';
+        get('dashboardQtyContext').textContent = monthly ? 'Qty TIME CHART MONTH terpilih' : 'Qty periode SR terpilih · snapshot terbaru';
+        get('trendContext').textContent = monthly ? 'Qty snapshot lengkap terakhir per TIME CHART WEEK' : 'Qty SR per minggu · snapshot terbaru';
+        get('varianceContext').textContent = 'Total Qty minggu ini vs minggu sebelumnya';
+
     }
 
     function render(data) {
         clear('Belum ada data untuk filter ini.');
         updateScope(data);
+        const comparison = data.period_comparison;
+        for (const id of ['kpiNetVariance', 'kpiVarianceRate']) {
+            const context = get(id).closest('.dashboard-kpi-card')?.querySelector('.kpi-context');
+            if (!context) continue;
+            if (comparison?.net_variance != null) {
+                context.textContent = 'Qty ' + format(comparison.previous_qty, quantity) + ' → ' +
+                    format(comparison.current_qty, quantity);
+                if (id === 'kpiVarianceRate' && comparison.variance_rate == null) {
+                    context.textContent += ' · pembagi 0';
+                }
+            } else {
+                context.textContent = 'Total Qty pembanding belum terverifikasi';
+            }
+            const sources = comparison?.sources || [];
+            if (sources.length) context.title = sources.map(source =>
+                [source.carmaker, source.carlane].filter(Boolean).join(' / ') + ': ' +
+                (source.previous || '—') + ' → ' + (source.current || '—')).join('; ');
+        }
         const comparableQty = data.mode === 'monthly' && data.qty_basis === 'comparable';
         if (comparableQty) {
             const qtyLabel = get('kpiTotalOrderQty').closest('.dashboard-kpi-card')?.querySelector('.kpi-label');
@@ -703,17 +633,17 @@ export function initDashboardPage() {
         } else if (data.mode === 'monthly' && data.qty_basis === 'unavailable') {
             get('dashboardQtyContext').textContent = 'Qty lengkap belum terverifikasi';
         }
-        const values = [data.total_products, comparableQty ? data.comparable_qty : data.total_qty, data.net_variance, data.variance_rate];
+        const values = [data.total_products, comparableQty ? data.comparable_qty : data.total_qty, comparison?.net_variance ?? null, comparison?.variance_rate ?? null];
         kpis.forEach((id, i) => {
             const node = get(id);
-            node.textContent = format(values[i], [quantity, quantity, signed, percent][i]);
+            node.textContent = format(values[i], [quantity, quantity, signed, dashboardKpiPercent][i]);
             node.classList.toggle('is-positive', i >= 2 && Number(values[i]) > 0);
             node.classList.toggle('is-negative', i >= 2 && Number(values[i]) < 0);
         });
         const charts = [
-            [chartIds[0], data.order_trend, data.mode === 'weekly' ? weeklyOrderFields : comparableQty ? comparableOrderFields : orderFields, 'Qty lengkap belum terverifikasi pada periode ini.'],
+            [chartIds[0], data.order_trend, comparableQty ? comparableOrderFields : orderFields, 'Qty lengkap belum terverifikasi pada periode ini.'],
             [chartIds[1], data.actual_forecast, actualFields, 'Belum ada Qty actual atau forecast pada periode ini.'],
-            [chartIds[2], data.order_variance, varianceFields, 'Belum ada perbandingan order pada periode ini.'],
+            [chartIds[2], data.week_over_week, varianceFields, 'Belum ada dua minggu berurutan dengan Qty tersedia.'],
         ];
         for (const [id, rows, fields, empty] of charts) {
             const node = get(id);
@@ -723,12 +653,16 @@ export function initDashboardPage() {
                 if (rows?.length) node.append(dateTable(rows, fields));
             }
         }
-        renderDistribution(get(chartIds[3]), data.distribution || {});
-        const unit = data.mode === 'monthly' ? 'CarLane dengan pembanding' : 'variance snapshot terakhir siap';
-        status.textContent = data.snapshot_count ? data.ready_count + '/' + data.snapshot_count + ' ' + unit +
-            (data.excluded_results ? ' · ' + data.excluded_results + (data.mode === 'weekly' ? ' produk tidak sebanding (seluruh horizon)' : ' produk tidak sebanding') : '') :
-            'Tidak ada snapshot aktif completed.';
-        status.dataset.state = data.excluded_results || data.ready_count !== data.snapshot_count ? 'warning' : 'ready';
+        renderOrderFamily(get(chartIds[3]), get('orderFamilyContext'), data.order_family);
+        const unit = data.mode === 'monthly' ? 'CarLane dengan pembanding' : 'snapshot dengan pembanding';
+        const distribution = data.distribution || {};
+        const invalid = Number(distribution.NOT_COMPARABLE || 0) + Number(distribution.NEEDS_REVIEW || 0);
+        const missingPair = data.ready_count !== data.snapshot_count;
+        status.textContent = data.snapshot_count
+            ? data.ready_count + '/' + data.snapshot_count + ' ' + unit +
+                (invalid ? ' · ' + format(invalid) + ' produk perlu validasi pembanding' + (data.mode === 'weekly' ? ' (seluruh horizon)' : '') : '')
+            : 'Tidak ada snapshot aktif completed.';
+        status.dataset.state = !data.snapshot_count || invalid || missingPair ? 'warning' : 'ready';
     }
 
     async function loadSummary() {

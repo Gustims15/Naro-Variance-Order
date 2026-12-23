@@ -16,6 +16,8 @@
         <h1 class="navbar-title">
             @yield('title', 'Dashboard')
         </h1>
+
+        @yield('navbar-context')
     </div>
 
     <div class="navbar-right">

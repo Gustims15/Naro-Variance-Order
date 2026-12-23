@@ -4,6 +4,7 @@ namespace App\Support\Queue;
 
 use App\Support\Exports\CleanupExports;
 use App\Support\Exports\ExportQueue;
+use Illuminate\Queue\Worker;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -84,9 +85,13 @@ final class FoundationQueueSupervisor
             }
 
             $this->resetWorker();
-            $this->nextRunAt = hrtime(true) + ($exitCode === 0 ? self::IDLE_DELAY_NANOSECONDS : self::RETRY_DELAY_NANOSECONDS);
+            $memoryRecycle = $this->export && $exitCode === Worker::EXIT_MEMORY_LIMIT;
+            $normalStop = $exitCode === 0 || $memoryRecycle;
+            $this->nextRunAt = hrtime(true) + ($normalStop ? self::IDLE_DELAY_NANOSECONDS : self::RETRY_DELAY_NANOSECONDS);
 
-            if ($exitCode !== 0) {
+            if ($memoryRecycle) {
+                Log::info($this->label().' worker reached its memory recycle threshold; it will be restarted.', ['exit_code' => $exitCode]);
+            } elseif ($exitCode !== 0) {
                 Log::error($this->label().' worker exited unsuccessfully.', ['exit_code' => $exitCode]);
             } else {
                 Log::info($this->label().' worker stopped; it will be restarted.');

@@ -15,11 +15,11 @@ final class ExportDownload
 {
     public function __construct(private readonly ExportWorkflow $workflow, private readonly AuditService $audit) {}
 
-    public function response(User $actor, string $batch): StreamedResponse
+    public function response(User $actor, string $batch, ?string $attempt = null): StreamedResponse
     {
         $handle = null;
         try {
-            [$firstId, $path, $size] = DB::transaction(function () use ($actor, $batch, &$handle): array {
+            [$firstId, $path, $size] = DB::transaction(function () use ($actor, $batch, $attempt, &$handle): array {
                 $actor = User::query()->lockForUpdate()->findOrFail($actor->Id);
                 $rows = $this->workflow->authorizedBatch($actor, $batch);
                 $first = ExportRequest::query()->lockForUpdate()->findOrFail($rows->first()->Id);
@@ -34,9 +34,9 @@ final class ExportDownload
                 abort_if($handle === false, 410);
                 abort_unless(flock($handle, LOCK_EX | LOCK_NB), 409);
                 $size = fstat($handle)['size'];
-                $this->audit->runWithContext(new AuditContext($actor->User), function () use ($actor, $batch, $first): void {
+                $this->audit->runWithContext(new AuditContext($actor->User), function () use ($actor, $batch, $first, $attempt): void {
                     $first->forceFill(['SourceReferences' => [...$first->SourceReferences,
-                        'DownloadClaimedAt' => now('UTC')->toIso8601String(), 'DownloadState' => 'CLAIMED']])->saveOrFail();
+                        'DownloadClaimedAt' => now('UTC')->toIso8601String(), 'DownloadAttempt' => $attempt, 'DownloadState' => 'CLAIMED']])->saveOrFail();
                     $this->audit->record(ActivityEvent::ExportDownloadClaimed, $actor, $first->Id, after: ['BatchId' => $batch]);
                 });
 
@@ -49,7 +49,7 @@ final class ExportDownload
             throw $exception;
         }
 
-        return response()->streamDownload(function () use ($handle, $size, $firstId, $actor, $batch): void {
+        return response()->streamDownload(function () use ($handle, $size, $firstId, $actor, $batch, $attempt): void {
             $previousAbortMode = ignore_user_abort(true);
             $sent = false;
             try {
@@ -59,8 +59,11 @@ final class ExportDownload
             } finally {
                 fclose($handle);
                 try {
-                    DB::transaction(function () use ($firstId, $actor, $batch, $sent): void {
+                    DB::transaction(function () use ($firstId, $actor, $batch, $sent, $attempt): void {
                         $first = ExportRequest::query()->lockForUpdate()->findOrFail($firstId);
+                        if (($first->SourceReferences['DownloadAttempt'] ?? null) !== $attempt) {
+                            return;
+                        }
                         $this->audit->runWithContext(new AuditContext($actor->User), function () use ($first, $actor, $batch, $sent): void {
                             $first->forceFill(['SourceReferences' => [...$first->SourceReferences,
                                 'DownloadState' => $sent ? 'SENT' : 'INTERRUPTED',

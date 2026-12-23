@@ -4,10 +4,10 @@ namespace App\Support\Monthly;
 
 use App\Models\User;
 use App\Support\Exports\ExportRejected;
-use App\Support\Cv\CvVersionLock;
 use App\Support\Variance\VarianceLock;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final class MonthlySummaryDataProvider
 {
@@ -17,44 +17,50 @@ final class MonthlySummaryDataProvider
         $filter->authorize($actor);
         $values = $filter->values;
         $versions = $values['snapshot_version_ids'];
-        if (! isset($values['summary_grouping']) || count($values['customer_ids']) !== 1 || $versions === []) {
-            throw new ExportRejected('Monthly Summary requires a pinned CarMaker and grouping.');
+        if (! MonthlyReportFilter::isSummary($values) || count($values['customer_ids']) !== 1 || $versions === []) {
+            throw new ExportRejected('Monthly Summary requires a pinned CarMaker and snapshots.');
         }
 
-        return DB::transaction(function () use ($values, $versions, $input): array {
-            // Hold the same lock order as manifest creation. A CV rebind after
-            // submission must not silently change a Family & CV report.
-            if ($values['summary_grouping'] === 'family_cv') {
-                CvVersionLock::acquire(DB::connection(), true);
-                if (isset($input['snapshot_cv_bindings'])) {
-                    $bindings = DB::table('dbo.SnapshotVersions')->whereIntegerInRaw('Id', $versions)
-                        ->pluck('CvVersionId', 'Id')->all();
-                    foreach ($versions as $version) {
-                        if (! array_key_exists($version, $bindings)
-                            || ! array_key_exists($version, $input['snapshot_cv_bindings'])
-                            || ($bindings[$version] === null ? null : (int) $bindings[$version])
-                                !== $input['snapshot_cv_bindings'][$version]) {
-                            throw new ExportRejected('Mapping CV snapshot berubah. Silakan export ulang.');
-                        }
-                    }
-                }
-            }
+        return DB::transaction(function () use ($values, $versions): array {
+            $started = hrtime(true);
             VarianceLock::acquire($values['customer_ids'][0]);
-            [$timeline, $months] = $this->timeline($values, $versions);
+            $lockMs = (hrtime(true) - $started) / 1e6;
+            $timelineStarted = hrtime(true);
+            [$timeline, $months, $periodIds, $worksheetIds] = $this->timeline($values, $versions);
+            $timelineMs = (hrtime(true) - $timelineStarted) / 1e6;
             if (array_diff($versions, array_map(static fn (object $row): int => (int) $row->VersionId, $timeline)) !== []) {
                 throw new ExportRejected('A pinned Monthly Summary snapshot is no longer available.');
             }
-            $totals = $this->totals($values, $versions)->cursor();
+            $totalsStarted = hrtime(true);
+            $sqlNs = 0;
+            $totalRows = 0;
+            $totals = $this->timedTotals($this->totals($values, $versions, $periodIds, $worksheetIds), $sqlNs, $totalRows);
             $groups = MonthlySummaryRows::assemble($timeline, $totals, $months);
             if ($groups === []) {
                 throw new ExportRejected('Tidak ada data Monthly Summary sesuai filter.');
             }
 
-            return ['months' => $months, 'groups' => $groups, 'with_cv' => $values['summary_grouping'] === 'family_cv'];
+            Log::info('Monthly Summary aggregate timing.', [
+                'snapshot_count' => count($versions),
+                'timeline_count' => count($timeline),
+                'month_count' => count($months),
+                'group_count' => count($groups),
+                'lock_ms' => round($lockMs, 3),
+                'timeline_ms' => round($timelineMs, 3),
+                'eligible_period_count' => count($periodIds),
+                'eligible_worksheet_count' => count($worksheetIds),
+                'total_rows' => $totalRows,
+                'sql_fetch_ms' => round($sqlNs / 1e6, 3),
+                'totals_and_assembly_ms' => round((hrtime(true) - $totalsStarted) / 1e6, 3),
+                'total_ms' => round((hrtime(true) - $started) / 1e6, 3),
+                'peak_allocated_bytes' => memory_get_peak_usage(true),
+            ]);
+
+            return ['months' => $months, 'groups' => $groups];
         }, 3);
     }
 
-    private function timeline(array $filters, array $versions): array
+    private function periodQuery(array $filters, array $versions): Builder
     {
         // The cycle is anchored to the SR Issue Date of this snapshot,
         // not the oldest (historical) TIME CHART month in its worksheet.
@@ -70,49 +76,122 @@ final class MonthlySummaryDataProvider
             $query->whereIntegerInRaw('w.CarModelId', $filters['model_ids']);
         }
         MonthlyReportDataProvider::applySummaryCycle($query, 'w');
-        $periods = $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [
+        return $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [
             (int) str_replace('-', '', $filters['start_period']),
             (int) str_replace('-', '', $filters['end_period']),
         ])->distinct()
             ->select(['w.CarModelId as ModelId', 'v.Id as VersionId', 's.SnapshotDate',
-                'summary_anchor.CycleWeek', 'period.TimeChartYear', 'period.TimeChartMonth'])
-            ->selectRaw('summary_anchor.CycleYear * 100 + summary_anchor.CycleMonth AS HorizonStart')
-            ->get()->all();
-
-        return MonthlySummaryRows::timelineFromPeriods($periods);
+                'summary_anchor.CycleWeek', 'period.TimeChartYear', 'period.TimeChartMonth',
+                'period.Id as PeriodId', 'w.Id as WorksheetId'])
+            ->selectRaw('summary_anchor.CycleYear * 100 + summary_anchor.CycleMonth AS HorizonStart');
     }
 
-    private function totals(array $filters, array $versions): Builder
+    private function timeline(array $filters, array $versions): array
     {
-        $query = MonthlyReportDataProvider::monthlyOrderRows($filters, [], $versions)
-            ->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
-            ->groupBy('worksheet.CarModelId', 'model.CarModelName', 'p.Family', 'v.Id', 's.SnapshotDate',
-                'period.TimeChartYear', 'period.TimeChartMonth')
-            ->select(['worksheet.CarModelId as ModelId', 'model.CarModelName', 'p.Family',
-                'v.Id as VersionId', 's.SnapshotDate', 'period.TimeChartYear', 'period.TimeChartMonth'])
-            // Confirmed business rule: include every original imported product row,
-            // including duplicate Product Nos. SQL SUM ignores only NULL Qty.
-            // CV joins must still have exactly one result per version/product no.
-            ->selectRaw('SUM(detail.OriginalQty) AS Qty, COUNT_BIG(*) AS TotalDetails, COUNT_BIG(detail.OriginalQty) AS KnownDetails');
+        $periods = $this->periodQuery($filters, $versions)->get()->all();
+        [$timeline, $months] = MonthlySummaryRows::timelineFromPeriods($periods);
 
-        if ($filters['summary_grouping'] === 'family_cv') {
-            $state = 'CASE WHEN strict_cv.CvMappingCount = 1 THEN 1 WHEN strict_cv.CvMappingCount > 1 THEN 2 ELSE 0 END';
-            $id = 'CASE WHEN strict_cv.CvMappingCount = 1 THEN strict_cv.CvId ELSE NULL END';
-            $code = 'CASE WHEN strict_cv.CvMappingCount = 1 THEN strict_cv.CvCode ELSE NULL END';
-            $query->leftJoinSub(MonthlyReportDataProvider::strictMappings($filters['customer_ids'], $versions),
-                'strict_cv', function ($join): void {
-                    $join->on('strict_cv.SnapshotVersionId', '=', 'v.Id')->on('strict_cv.ProductNo', '=', 'p.ProductNo');
-                })
-                ->groupByRaw("$state, $id, $code")
-                ->selectRaw("$state AS CvState, $id AS CvId, $code AS CvCode");
+        return [
+            $timeline, $months,
+            array_values(array_unique(array_map(static fn (object $row): int => (int) $row->PeriodId, $periods))),
+            array_values(array_unique(array_map(static fn (object $row): int => (int) $row->WorksheetId, $periods))),
+        ];
+    }
 
-            if ($filters['cv_ids'] !== []) {
-                $query->where('strict_cv.CvMappingCount', 1)->whereIntegerInRaw('strict_cv.CvId', $filters['cv_ids']);
-            }
+    /** Scope already resolved under the same locks; do not redo the cycle join for every detail. */
+    private function restrictIds(Builder $query, string $column, array $ids): void
+    {
+        if (count($ids) <= 1000) {
+            $query->whereIntegerInRaw($column, $ids);
         } else {
-            $query->selectRaw('0 AS CvState, NULL AS CvId, NULL AS CvCode');
+            // One parameter for a large ID set; avoid oversized IN expressions.
+            $query->whereRaw($column.' IN (SELECT CONVERT(int, [value]) FROM OPENJSON(?))', [
+                json_encode(array_values($ids), JSON_THROW_ON_ERROR),
+            ]);
         }
+    }
 
-        return $query->orderBy('worksheet.CarModelId')->orderBy('p.Family')->orderBy('s.SnapshotDate');
+    private function products(array $filters, array $versions, array $worksheetIds): Builder
+    {
+        $query = DB::table('dbo.SnapshotProducts as p')
+            ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'p.SnapshotWorksheetId')
+            ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'worksheet.SnapshotVersionId')
+            ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
+            ->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
+            ->where('v.CarMakerId', $filters['customer_ids'][0])
+            ->where('v.IsDeleted', false);
+        $this->restrictIds($query, 'v.Id', $versions);
+        $this->restrictIds($query, 'p.SnapshotWorksheetId', $worksheetIds);
+        if ($filters['families'] !== []) {
+            $query->whereIn('p.Family', $filters['families']);
+        }
+        $query->groupBy('worksheet.CarModelId', 'model.CarModelName', 'p.Family', 'v.Id', 's.SnapshotDate')
+            ->select(['worksheet.CarModelId as ModelId', 'model.CarModelName', 'p.Family',
+                'v.Id as VersionId', 's.SnapshotDate']);
+
+        return $query;
+    }
+
+    private function totals(array $filters, array $versions, array $periodIds, array $worksheetIds): Builder
+    {
+        // Expected coverage = original product rows times eligible periods.
+        // Aggregate both sides first; never materialize the missing-detail grid.
+        $products = $this->products($filters, $versions, $worksheetIds);
+        $productCounts = (clone $products)->addSelect('worksheet.Id as WorksheetId')
+            ->groupBy('worksheet.Id')->selectRaw('COUNT_BIG(*) AS ProductCount');
+
+        $periodCounts = DB::table('dbo.SnapshotPeriods as period')
+            ->select(['period.SnapshotWorksheetId', 'period.TimeChartYear', 'period.TimeChartMonth'])
+            ->groupBy('period.SnapshotWorksheetId', 'period.TimeChartYear', 'period.TimeChartMonth')
+            ->selectRaw('COUNT_BIG(*) AS PeriodCount');
+        $this->restrictIds($periodCounts, 'period.Id', $periodIds);
+
+        $groupColumns = ['ModelId', 'CarModelName', 'Family', 'VersionId', 'SnapshotDate',
+            'TimeChartYear', 'TimeChartMonth'];
+
+        $expected = DB::query()->fromSub($productCounts, 'product_counts')
+            ->joinSub($periodCounts, 'period_counts', 'period_counts.SnapshotWorksheetId', '=', 'product_counts.WorksheetId')
+            ->select(['product_counts.ModelId', 'product_counts.CarModelName', 'product_counts.Family',
+                'product_counts.VersionId', 'product_counts.SnapshotDate',
+                'period_counts.TimeChartYear', 'period_counts.TimeChartMonth'])
+            ->selectRaw('CAST(NULL AS decimal(38,3)) AS Qty, product_counts.ProductCount * period_counts.PeriodCount AS TotalDetails, CAST(0 AS bigint) AS KnownDetails');
+
+        // Only known quantities contribute to SUM and KnownDetails. The unique
+        // ProductId/PeriodId key and worksheet foreign keys prevent duplicates
+        // for a single imported row/period. Duplicate Product Nos still count.
+        $actual = (clone $products)
+            ->join('dbo.SnapshotOrderDetails as detail', function ($join): void {
+                $join->on('detail.SnapshotProductId', '=', 'p.Id')
+                    ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
+            })
+            ->join('dbo.SnapshotPeriods as period', function ($join): void {
+                $join->on('period.Id', '=', 'detail.SnapshotPeriodId')
+                    ->on('period.SnapshotWorksheetId', '=', 'worksheet.Id');
+            })
+            ->whereNotNull('detail.OriginalQty')
+            ->groupBy('period.TimeChartYear', 'period.TimeChartMonth')
+            ->addSelect(['period.TimeChartYear', 'period.TimeChartMonth'])
+            ->selectRaw('SUM(detail.OriginalQty) AS Qty, CAST(0 AS bigint) AS TotalDetails, COUNT_BIG(*) AS KnownDetails');
+        $this->restrictIds($actual, 'detail.SnapshotPeriodId', $periodIds);
+        $this->restrictIds($actual, 'detail.SnapshotWorksheetId', $worksheetIds);
+
+        // UNION ALL + a final SQL GROUP BY preserves the database collation
+        // (including NULL Family) and exact decimal arithmetic.
+        return DB::query()->fromSub($expected->unionAll($actual), 'summary_totals')
+            ->select($groupColumns)->groupBy(...$groupColumns)
+            ->selectRaw('SUM(Qty) AS Qty, SUM(TotalDetails) AS TotalDetails, SUM(KnownDetails) AS KnownDetails')
+            ->orderBy('ModelId')->orderBy('Family')->orderBy('SnapshotDate');
+    }
+
+    private function timedTotals(Builder $query, int &$sqlNs, int &$totalRows): iterable
+    {
+        $started = hrtime(true);
+        foreach ($query->cursor() as $row) {
+            $sqlNs += hrtime(true) - $started;
+            $totalRows++;
+            yield $row;
+            $started = hrtime(true);
+        }
+        $sqlNs += hrtime(true) - $started;
     }
 }

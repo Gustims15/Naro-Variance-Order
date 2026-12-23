@@ -277,3 +277,7 @@
     color: var(--danger);
     padding-inline-start: 1.25rem;
 }
+
+.user-directory-body > .users-filters {
+    margin-bottom: 0;
+}

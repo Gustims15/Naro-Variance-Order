@@ -18,7 +18,12 @@ final class ServeWithFoundationQueue extends ServeCommand
     public function handle(): int
     {
         $this->supervisor->tick();
-        $this->exportSupervisor->tick();
+        if (
+            ! app()->environment('local')
+            || getenv('NORA_MANUAL_EXPORT_WORKER') !== '1'
+        ) {
+            $this->exportSupervisor->tick();
+        }
         register_shutdown_function([$this->supervisor, 'stop']);
         register_shutdown_function([$this->exportSupervisor, 'stop']);
 
@@ -44,7 +49,12 @@ final class ServeWithFoundationQueue extends ServeCommand
 
         while ($process->isRunning()) {
             $this->supervisor->tick();
-            $this->exportSupervisor->tick();
+            if (
+                ! app()->environment('local')
+                || getenv('NORA_MANUAL_EXPORT_WORKER') !== '1'
+            ) {
+                $this->exportSupervisor->tick();
+            }
 
             if ($hasEnvironment) {
                 clearstatcache(false, $environmentFile);

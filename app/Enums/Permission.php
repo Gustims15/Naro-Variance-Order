@@ -31,7 +31,7 @@ enum Permission: string
         return in_array($role, match ($this) {
             self::ViewDashboard => [UserRole::SuperAdmin, UserRole::Admin, UserRole::Staff],
             self::SelectExportFilters, self::ExportAll, self::ExportSelected, self::ExportBulk,
-            self::ExportByCv => [UserRole::SuperAdmin, UserRole::Admin],
+            self::ExportByCv => [UserRole::SuperAdmin, UserRole::Admin, UserRole::Staff],
             self::ImportOrders, self::ViewImportHistory, self::ReviseSnapshot, self::DeleteCompletedOrders,
             self::ManageCarMakers, self::DeleteCarMakers, self::ViewMasterCv, self::ManageMasterCv,
             self::ImportCv => [UserRole::SuperAdmin, UserRole::Staff],

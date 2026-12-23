@@ -126,12 +126,6 @@ final class GenerateExportBatch implements ShouldQueue
                     }
                     $monthlyFilters['snapshot_version_ids'] = $snapshotVersionIds;
                     if (($monthlyFilters['ReportType'] ?? 'MONTHLY') === 'MONTHLY_SUMMARY') {
-                        $monthlyFilters['snapshot_cv_bindings'] = array_column(
-                            $target->SourceReferences['Snapshots'], 'CvVersionId', 'SnapshotVersionId',
-                        );
-                        if (count($monthlyFilters['snapshot_cv_bindings']) !== count($snapshotVersionIds)) {
-                            throw new ExportRejected('Monthly Summary is missing pinned CV bindings.');
-                        }
                         $artifact = app(MonthlySummaryExcelReportGenerator::class)->generate($actor, $monthlyFilters, $progress);
                     } else {
                         $artifact = $monthlyGenerator->generate($actor, $monthlyFilters, $progress);
@@ -173,7 +167,7 @@ final class GenerateExportBatch implements ShouldQueue
                         self::enqueue($this->batchId, $this->actorId);
                     } else {
                         $row->forceFill(['SourceReferences' => [...$row->SourceReferences, 'BatchArtifact' => $artifact]])->saveOrFail();
-                        $expires = now('UTC')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES);
+                        $expires = now('UTC')->addMinutes(ExportQueue::DOWNLOAD_RETENTION_MINUTES);
                         foreach ($requests as $request) {
                             // Do not save the stale first model's JSON after adding BatchArtifact.
                             ExportRequest::query()->whereKey($request->Id)->update($audit->updateAttributes($audit->requireContext(), ['ExpiredAt' => $expires]));
@@ -193,7 +187,7 @@ final class GenerateExportBatch implements ShouldQueue
                 'request_id' => $timing['request_id'],
                 'step_id' => $this->stepId,
             ]);
-            $failure = new RuntimeException('Export processing failed.');
+            $failure = ExportFailureNotice::forQueue($exception, $timing['stage']);
             if ($exception instanceof ExportRejected || $exception instanceof AuthorizationException
                 || $exception instanceof ValidationException || $exception instanceof LogicException) {
                 $this->fail($failure);
@@ -263,7 +257,8 @@ final class GenerateExportBatch implements ShouldQueue
                 throw new RuntimeException('Could not record export failure.');
             }
             $audit = app(AuditService::class);
-            DB::transaction(function () use ($audit): void {
+            $message = ExportFailureNotice::message($exception);
+            DB::transaction(function () use ($audit, $message): void {
                 $rows = ExportWorkflow::batchQuery($this->batchId, $this->actorId)->lockForUpdate()->get();
                 $first = $rows->first();
                 if ($first === null || isset($first->SourceReferences['BatchArtifact']) || $first->Status === 'EXPIRED'
@@ -271,11 +266,11 @@ final class GenerateExportBatch implements ShouldQueue
                     || ($first->SourceReferences['ActiveAttempt'] ?? 0) > $this->attempts()) {
                     return;
                 }
-                $audit->runWithContext(new AuditContext($first->RegisterUser), function () use ($audit, $rows, $first): void {
+                $audit->runWithContext(new AuditContext($first->RegisterUser), function () use ($audit, $rows, $first, $message): void {
                     foreach ($rows as $row) {
                         if ($row->Status !== 'COMPLETED' || $row->Id === $first->Id) {
                             $row->forceFill(['Status' => 'FAILED', 'CompletedAt' => now('UTC'),
-                                'ErrorMessage' => 'Export gagal; periksa filter dan kapasitas atau buat permintaan baru.'])->saveOrFail();
+                                'ErrorMessage' => $message])->saveOrFail();
                         }
                     }
                     $audit->record(ActivityEvent::ExportFailed, User::query()->find($this->actorId), $first->Id,

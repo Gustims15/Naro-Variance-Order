@@ -1,22 +1,22 @@
 .export-modal {
-    --export-ink: #172c46;
-    --export-muted: #64748b;
-    --export-line: #e2e8f0;
-    --export-accent: #3055ad;
+    --export-ink: #25334b;
+    --export-muted: #657186;
+    --export-line: #dfe4ec;
+    --export-accent: #4358a8;
     box-sizing: border-box;
-    width: min(700px, calc(100% - 32px));
+    width: min(960px, calc(100% - 32px));
     max-height: calc(100dvh - 32px);
     margin: auto;
     padding: 0;
     overflow: hidden;
     border: 1px solid var(--export-line);
-    border-radius: 14px;
+    border-radius: 18px;
     background: #fff;
     color: var(--export-ink);
-    box-shadow: 0 20px 64px #0f172a33;
+    box-shadow: 0 20px 64px #26334b26;
 }
 
-.export-modal::backdrop { background: #0f1b2b99; }
+.export-modal::backdrop { background: #26334b80; }
 .export-modal[open],
 .export-modal form { display: flex; flex-direction: column; }
 .export-modal form { flex: 1; min-height: 0; margin: 0; overflow: hidden; }
@@ -28,24 +28,24 @@
     justify-content: space-between;
     flex: none;
     gap: 12px;
-    padding: 14px 20px;
+    padding: 20px 26px;
     border-bottom: 1px solid var(--export-line);
     background: #fff;
 }
 
-.export-modal .export-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.export-modal .export-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .export-modal .export-icon {
     display: grid;
     place-items: center;
     flex: none;
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: #edf3fc;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: #e9eefb;
     color: var(--export-accent);
 }
 .export-modal .export-icon svg { width: 21px; height: 21px; }
-.export-modal .modal-header h2 { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.35; }
+.export-modal .modal-header h2 { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.35; }
 .export-modal .modal-close {
     display: grid;
     place-items: center;
@@ -69,20 +69,33 @@
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: 16px 20px;
+    padding: 0;
 }
 .export-modal fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+/* The report selector and filter grid share the existing disabled fieldset. */
 .export-modal .export-inputs {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 12px 14px;
+    grid-template-columns: 218px minmax(0, 1fr);
+    align-items: stretch;
 }
-.export-modal .export-inputs > :is(.export-cycle, .export-section-title, .export-period-row, .export-scope, .export-group, .export-cv-field) {
+.export-modal .export-cycle {
+    background: #f8f9fc;
+    border-right: 1px solid var(--export-line);
+    padding: 24px 14px;
+}
+.export-modal .export-config {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    align-items: start;
+    gap: 18px;
+    min-width: 0;
+    padding: 26px;
+}
+.export-modal .export-config > :is(.export-section-title, .export-period-row, .export-scope, .export-group, .export-cv-field) {
     grid-column: 1 / -1;
 }
-.export-modal .export-inputs:has(input[name="report_period"][value="monthly"]:checked) > .export-cv-field,
-.export-modal .export-inputs:has(input[name="report_period"][value="monthly_summary"]:checked) > .export-cv-field {
+.export-modal .export-inputs:has(input[name="report_period"][value="monthly"]:checked) .export-config > .export-cv-field {
     grid-column: auto;
 }
 .export-modal .export-sr-only {
@@ -96,75 +109,88 @@
 }
 .export-modal .export-cycle-options {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
-    padding: 3px;
-    border: 1px solid var(--export-line);
-    border-radius: 9px;
-    background: #f1f4f8;
+}
+.export-modal .export-nav-title {
+    margin: 0 10px 6px;
+    color: var(--export-muted);
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: .045em;
+    text-transform: uppercase;
+}
+.export-modal .export-nav-divider {
+    padding-top: 16px;
+    margin-top: 12px;
+    border-top: 1px solid var(--export-line);
 }
 .export-modal .export-cycle-options label {
     position: relative;
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-height: 34px;
-    padding: 6px 8px;
+    justify-content: flex-start;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
     border: 1px solid transparent;
-    border-radius: 6px;
-    color: var(--export-muted);
+    border-radius: 9px;
+    color: var(--export-ink);
     font-size: 13px;
-    font-weight: 600;
-    text-align: center;
+    font-weight: 550;
+    text-align: left;
     cursor: pointer;
 }
+.export-modal .export-cycle-options label svg { flex: none; width: 19px; height: 19px; color: var(--export-muted); }
 .export-modal .export-cycle-options input[type="radio"] {
     position: absolute;
     width: 1px;
     height: 1px;
     opacity: 0;
 }
+.export-modal .export-cycle-options label:hover:not(:has(input:disabled)) { background: #eef1f7; }
 .export-modal .export-cycle-options label:has(input:checked) {
-    background: #fff;
-    border-color: #dbe4f2;
+    background: #e9eefb;
+    border-color: #dce4f7;
     color: var(--export-accent);
-    box-shadow: 0 1px 2px #172c4610;
+    font-weight: 650;
 }
+.export-modal .export-cycle-options label:has(input:checked) svg { color: var(--export-accent); }
 .export-modal .export-cycle-options label:has(input:disabled) { opacity: .65; cursor: not-allowed; }
-.export-modal .export-cycle-options label:has(input:focus-visible) { outline: 2px solid var(--export-accent); }
+.export-modal .export-cycle-options label:has(input:focus-visible) { outline: 2px solid var(--export-accent); outline-offset: 2px; }
 .export-modal .export-section-title {
     margin: 2px 0 0;
     color: var(--export-ink);
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 650;
     line-height: 1.4;
 }
-.export-modal .export-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
+.export-modal .export-inputs:has(input[name="report_period"]:is([value="monthly_summary"], [value="new_product"], [value="new_order"]):checked) .export-config > .field:has(#exportFamilyPicker) { grid-column: 1 / -1; }
+.export-modal .export-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 18px; align-items: start; }
 .export-modal .field,
-.export-modal .export-scope { display: grid; gap: 5px; min-width: 0; }
+.export-modal .export-scope { display: grid; gap: 7px; min-width: 0; }
 .export-modal .export-scope { padding-top: 12px; border-top: 1px solid var(--export-line); }
 .export-modal .field > label,
-.export-modal .export-scope > label { margin: 0; color: #43546a; font-size: 12px; font-weight: 600; line-height: 1.4; }
+.export-modal .export-scope > label { margin: 0; color: #43546a; font-size: 13px; font-weight: 600; line-height: 1.4; }
 .export-modal .form-note,
-.export-modal small { margin: 0; color: var(--export-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.export-modal small { margin: 0; color: var(--export-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .export-modal .form-note:empty { display: none; }
 
 .export-modal .form-control {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
-    min-height: 38px;
-    padding: 8px 10px;
-    border: 1px solid #cfd9e5;
-    border-radius: 7px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--export-line);
+    border-radius: 9px;
     background-color: #fff;
     color: var(--export-ink);
     font: inherit;
-    font-size: 13px;
+    font-size: 14px;
     line-height: 1.4;
 }
 .export-modal .form-control:hover:not(:disabled) { border-color: #94a9c3; }
-.export-modal .form-control:focus-visible { border-color: var(--export-accent); outline: 2px solid #3055ad26; outline-offset: 1px; }
+.export-modal .form-control:focus-visible { border-color: var(--export-accent); outline: 2px solid #4358a826; outline-offset: 1px; }
 .export-modal .form-control:disabled { background-color: #f1f4f8; border-color: var(--export-line); color: #69788b; cursor: not-allowed; opacity: 1; }
 .export-modal textarea { resize: vertical; min-height: 100px; }
 .export-modal input:is([type="radio"], [type="checkbox"]) { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--export-accent); cursor: pointer; }
@@ -182,7 +208,7 @@
     margin-top: 5px;
     padding: 8px;
     min-width: 0;
-    border: 1px solid #cfd9e5;
+    border: 1px solid var(--export-line);
     border-radius: 8px;
     background: #fff;
 }
@@ -240,7 +266,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 12px 20px;
+    padding: 16px 26px;
     border-top: 1px solid var(--export-line);
     background: #fff;
 }
@@ -299,15 +325,6 @@
     background: var(--export-accent);
     transition: width .35s ease;
 }
-.export-modal .export-progress[data-state="working"] .export-progress-track::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    width: 24%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, transparent, #ffffffa6, transparent);
-    animation: export-progress-sweep 1.6s ease-in-out infinite;
-}
 .export-modal .export-progress-detail {
     justify-content: space-between;
     flex-wrap: wrap;
@@ -340,11 +357,6 @@
 .export-modal .export-progress[data-state="failed"] .export-progress-fill { background: #c94a4a; }
 
 @keyframes export-progress-spin { to { transform: rotate(360deg); } }
-@keyframes export-progress-sweep {
-    from { transform: translateX(-100%); }
-    to { transform: translateX(420%); }
-}
-
 .export-modal #exportUnavailable {
     flex: 1 0 100%;
     box-sizing: border-box;
@@ -357,8 +369,8 @@
 }
 .export-modal form[aria-busy="true"] #exportUnavailable { border-color: #b5ccef; background: #edf4ff; color: var(--export-accent); }
 .export-modal .btn {
-    min-height: 36px;
-    padding: 8px 14px;
+    min-height: 40px;
+    padding: 9px 16px;
     border: 1px solid transparent;
     border-radius: 7px;
     font: inherit;
@@ -367,22 +379,32 @@
     line-height: 1.4;
     cursor: pointer;
 }
-.export-modal .btn-primary { background: var(--export-accent); color: #fff; }
-.export-modal .btn-primary:hover:not(:disabled) { background: #25458e; }
+.export-modal .btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--export-accent); color: #fff; }
+.export-modal .btn-primary svg { width: 17px; height: 17px; flex: none; }
+.export-modal .btn-primary:hover:not(:disabled) { background: #36498f; }
 .export-modal .btn-secondary { border-color: #d4dde8; background: #fff; color: #43546a; }
 .export-modal .btn-secondary:hover:not(:disabled) { background: #f1f5f9; }
 .export-modal :is(.btn, .modal-close):focus-visible { outline: 2px solid var(--export-accent); outline-offset: 2px; }
 .export-modal .btn:disabled { opacity: 1; background: #eef1f5; color: #758296; border-color: var(--export-line); box-shadow: none; cursor: not-allowed; }
 
+@media (max-width: 720px) {
+    .export-modal .export-inputs { grid-template-columns: minmax(0, 1fr); }
+    .export-modal .export-cycle { border-right: 0; border-bottom: 1px solid var(--export-line); padding: 14px; }
+    .export-modal .export-cycle-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .export-modal .export-nav-title { grid-column: 1 / -1; margin-bottom: 0; }
+    .export-modal .export-nav-divider { margin-top: 4px; padding-top: 10px; }
+    .export-modal .export-config { padding: 20px; gap: 14px; }
+    .export-modal .modal-header, .export-modal .modal-footer { padding: 14px 20px; }
+}
 @media (max-width: 520px) {
     .export-modal { width: calc(100% - 20px); max-height: calc(100dvh - 20px); }
-    .export-modal .modal-header,
-    .export-modal .modal-body,
-    .export-modal .modal-footer { padding: 12px 14px; }
-    .export-modal .export-inputs,
+    .export-modal .modal-header, .export-modal .modal-footer { padding: 12px 14px; }
+    .export-modal .export-config { padding: 16px 14px; }
+    .export-modal .export-config,
     .export-modal .export-grid,
-    .export-modal #exportProductResults { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-    .export-modal .modal-header h2 { font-size: 16px; }
+    .export-modal #exportProductResults { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .export-modal .export-cycle-options label { padding: 8px; gap: 7px; font-size: 12px; }
+    .export-modal .modal-header h2 { font-size: 17px; }
     .export-modal .modal-footer .btn { flex: 1; }
 }
 

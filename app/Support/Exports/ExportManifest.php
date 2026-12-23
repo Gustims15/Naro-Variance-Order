@@ -10,13 +10,14 @@ use App\Support\Audit\AuditService;
 use App\Support\Cv\CvVersionLock;
 use App\Support\Monthly\MonthlyReportDataProvider;
 use App\Support\Monthly\MonthlyReportFilter;
+use App\Support\Monthly\MonthlySummaryOptions;
 use App\Support\Variance\VarianceLock;
 use App\Support\Variance\VarianceScheduling;
-use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -138,10 +139,20 @@ final class ExportManifest
         $filter->authorize($actor);
 
         return DB::transaction(function () use ($actor, $filter): array {
-            CvVersionLock::acquire(DB::connection(), true);
-            $candidateCarMakerIds = $this->monthlyMatchingRows($filter->values)
+            $summary = MonthlyReportFilter::isSummary($filter->values);
+            $started = hrtime(true);
+            if (! $summary) {
+                CvVersionLock::acquire(DB::connection(), true);
+            }
+            // Candidate discovery needs neither order quantities nor CV mappings.
+            $candidateQuery = $summary
+                ? $this->summaryProductRows($filter->values)
+                : $this->monthlyMatchingRows($filter->values);
+            $candidateCarMakerIds = $candidateQuery
                 ->select('v.CarMakerId')->distinct()->orderBy('v.CarMakerId')
                 ->pluck('v.CarMakerId')->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
+            $candidateMs = (hrtime(true) - $started) / 1e6;
+            $validationStarted = hrtime(true);
             foreach ($candidateCarMakerIds as $carmakerId) {
                 VarianceLock::acquire($carmakerId);
             }
@@ -155,16 +166,17 @@ final class ExportManifest
                 ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
             $availableFamilies = $availableRows->pluck('Family')->filter(static fn ($value): bool => $value !== null)
                 ->unique()->values()->all();
-            $availableCvIds = $availableRows->pluck('CvId')->filter(static fn ($value): bool => $value !== null)
-                ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
-
-            $this->rejectUnavailableSelections($filter->values, [
+            $available = [
                 'customer_ids' => $availableCarMakerIds,
                 'model_ids' => $availableModelIds,
                 'families' => $availableFamilies,
-                'cv_ids' => $availableCvIds,
-            ]);
-            $matchingRows = $filter->values['cv_ids'] === []
+            ];
+            if (! $summary) {
+                $available['cv_ids'] = $availableRows->pluck('CvId')->filter(static fn ($value): bool => $value !== null)
+                    ->map(static fn (mixed $value): int => (int) $value)->unique()->values()->all();
+            }
+            $this->rejectUnavailableSelections($filter->values, $available);
+            $matchingRows = $summary || $filter->values['cv_ids'] === []
                 ? $availableRows
                 : $this->monthlyMatchingRows($filter->values, $candidateCarMakerIds, true)->get();
             if ($matchingRows->isEmpty()) {
@@ -178,23 +190,21 @@ final class ExportManifest
                 : $availableCarMakerIds;
             $carmakers = DB::table('dbo.CarMakers')->whereIntegerInRaw('Id', $carmakerIds)
                 ->orderBy('Id')->get(['Id', 'CarMakerName']);
-            $summary = isset($filter->values['summary_grouping']);
+            $validationMs = (hrtime(true) - $validationStarted) / 1e6;
+            $pinStarted = hrtime(true);
             $year = (int) substr($filter->values['start_period'], 0, 4);
             $month = (int) substr($filter->values['start_period'], 5, 2);
-            $periodStart = sprintf('%04d-%02d-01', $year, $month);
-            $periodEnd = CarbonImmutable::createFromFormat('!Y-m', $filter->values['start_period'])
-                ->endOfMonth()->format('Y-m-d');
             $sources = [];
             foreach ($carmakers as $carmaker) {
                 $snapshots = $summary
                     ? $this->summarySnapshotVersions((int) $carmaker->Id, $filter->values)
-                    : $this->monthlySnapshotVersions((int) $carmaker->Id, $filter->values, $year, $month, $periodStart, $periodEnd);
+                    : $this->monthlySnapshotVersions((int) $carmaker->Id, $filter->values, $year, $month);
                 if ($snapshots->isEmpty()) {
                     continue;
                 }
                 $sources[] = [$carmaker, $snapshots->map(static fn ($snapshot): array => [
                     'SnapshotVersionId' => (int) $snapshot->SnapshotVersionId,
-                    'CvVersionId' => $snapshot->CvVersionId === null ? null : (int) $snapshot->CvVersionId,
+                    ...($summary ? [] : ['CvVersionId' => $snapshot->CvVersionId === null ? null : (int) $snapshot->CvVersionId]),
                     'SnapshotDate' => $snapshot->SnapshotDate,
                     'ActualUntilDate' => $snapshot->ActualUntilDate,
                 ])->all()];
@@ -209,6 +219,17 @@ final class ExportManifest
             }
 
             $batchId = (string) Str::uuid();
+            if ($summary) {
+                Log::info('Monthly Summary manifest timing.', [
+                    'batch_id' => $batchId,
+                    'candidate_ms' => round($candidateMs, 3),
+                    'validation_ms' => round($validationMs, 3),
+                    'snapshot_pin_ms' => round((hrtime(true) - $pinStarted) / 1e6, 3),
+                    'total_ms' => round((hrtime(true) - $started) / 1e6, 3),
+                    'carmaker_count' => count($sources),
+                    'snapshot_count' => array_sum(array_map(static fn (array $source): int => count($source[1]), $sources)),
+                ]);
+            }
 
             return $this->audit->runWithContext(new AuditContext($actor->User), function () use (
                 $sources,
@@ -255,12 +276,13 @@ final class ExportManifest
         array $candidateCarMakerIds = [],
         bool $applyCvFilter = false,
     ): Builder {
-        $query = MonthlyReportDataProvider::monthlyOrderRows($filters, $candidateCarMakerIds);
+        $query = MonthlyReportFilter::isSummary($filters)
+            ? $this->summaryProductRows($filters, $candidateCarMakerIds)
+            : MonthlyReportDataProvider::monthlyOrderRows($filters, $candidateCarMakerIds);
 
-        if (($filters['summary_grouping'] ?? null) === 'family') {
+        if (MonthlyReportFilter::isSummary($filters)) {
             return $query->distinct()->select([
                 'v.CarMakerId as CarMakerId', 'worksheet.CarModelId as ModelId', 'p.Family',
-                DB::raw('NULL as CvId'),
             ]);
         }
 
@@ -287,18 +309,45 @@ final class ExportManifest
         ]);
     }
 
+    /**
+     * Summary eligibility is existential: a product in an eligible worksheet.
+     * The totals query LEFT JOINs order details, so missing quantities do not
+     * exclude that product. Do not multiply products by periods here.
+     */
+    private function summaryProductRows(array $filters, array $candidateCarMakerIds = []): Builder
+    {
+        $scope = $filters;
+        if (empty($scope['customer_ids']) && $candidateCarMakerIds !== []) {
+            $scope['customer_ids'] = $candidateCarMakerIds;
+        }
+        $query = DB::query()->fromSub(MonthlySummaryOptions::worksheets($scope), 'eligible')
+            ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'eligible.WorksheetId')
+            ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'eligible.VersionId')
+            ->join('dbo.SnapshotProducts as p', 'p.SnapshotWorksheetId', '=', 'eligible.WorksheetId');
+        if (! empty($filters['families'])) {
+            $query->whereIn('p.Family', $filters['families']);
+        }
+
+        return $query;
+    }
+
     private function summarySnapshotVersions(int $carmakerId, array $filters): Collection
     {
         // Pin every relevant snapshot for the selected model/month range, even
-        // where one Family or CV disappears in the newest SR Issue Date.
+        // where one Family disappears in the newest SR Issue Date.
         $scope = $filters;
         $scope['customer_ids'] = [$carmakerId];
         $scope['families'] = [];
-        $scope['cv_ids'] = [];
 
-        return MonthlyReportDataProvider::monthlyOrderRows($scope)
+        return DB::query()->fromSub(MonthlySummaryOptions::worksheets($scope), 'eligible')
+            ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'eligible.VersionId')
+            ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
+            ->whereExists(function (Builder $query): void {
+                $query->selectRaw('1')->from('dbo.SnapshotProducts as p')
+                    ->whereColumn('p.SnapshotWorksheetId', 'eligible.WorksheetId');
+            })
             ->distinct()->orderBy('s.SnapshotDate')->orderBy('v.Id')
-            ->get(['v.Id as SnapshotVersionId', 'v.CvVersionId', 's.SnapshotDate', 'v.ActualUntilDate']);
+            ->get(['v.Id as SnapshotVersionId', 's.SnapshotDate', 'v.ActualUntilDate']);
     }
 
     private function monthlySnapshotVersions(
@@ -306,8 +355,6 @@ final class ExportManifest
         array $filters,
         int $year,
         int $month,
-        string $periodStart,
-        string $periodEnd,
     ): Collection {
         $query = DB::table('dbo.SnapshotPeriods as period')
             ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'period.SnapshotWorksheetId')
@@ -318,16 +365,9 @@ final class ExportManifest
             ->where('v.IsActive', true)
             ->where('v.IsDeleted', false)
             ->where('b.IsDeleted', false)
-            ->where('b.Status', 'COMPLETED')
-            ->where(function ($query) use ($year, $month, $periodStart, $periodEnd): void {
-                $query->where(function ($query) use ($year, $month): void {
-                    $query->where('period.TimeChartYear', $year)->where('period.TimeChartMonth', $month);
-                })->orWhere(function ($query) use ($periodStart, $periodEnd): void {
-                    $query->where(function ($query): void {
-                        $query->whereNull('period.TimeChartYear')->orWhereNull('period.TimeChartMonth');
-                    })->whereBetween('s.SnapshotDate', [$periodStart, $periodEnd]);
-                });
-            });
+            ->where('b.Status', 'COMPLETED');
+        MonthlyReportDataProvider::applyReportCycle($query);
+        $query->where('period.TimeChartYear', $year)->where('period.TimeChartMonth', $month);
 
         if ($filters['model_ids'] !== []) {
             $query->whereIntegerInRaw('worksheet.CarModelId', $filters['model_ids']);
@@ -339,8 +379,8 @@ final class ExportManifest
 
     private function rejectUnavailableSelections(array $filters, array $available): void
     {
-        foreach (['customer_ids', 'model_ids', 'families', 'cv_ids'] as $field) {
-            if (array_diff($filters[$field], $available[$field]) !== []) {
+        foreach ($available as $field => $choices) {
+            if (array_diff($filters[$field], $choices) !== []) {
                 throw ValidationException::withMessages([
                     $field => 'Satu atau beberapa pilihan tidak sesuai dengan data TIME CHART aktif completed.',
                 ]);

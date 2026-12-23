@@ -16,6 +16,13 @@ final readonly class ExportFilter
 
     public static function fromArray(array $input): self
     {
+        if (in_array($input['report_type'] ?? $input['ReportType'] ?? null, FirstOccurrence::TYPES, true)) {
+            if (($input['mode'] ?? 'all') !== 'all' || ! empty($input['product_nos'])
+                || ! empty($input['cv_ids']) || isset($input['cv_id'])) {
+                throw ValidationException::withMessages(['mode' => 'New Product dan New Order mencakup seluruh Product No sesuai filter.']);
+            }
+            $input['mode'] = 'all';
+        }
 
         if (array_key_exists('cv_id', $input)) {
             if (array_key_exists('cv_ids', $input)) {

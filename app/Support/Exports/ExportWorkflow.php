@@ -47,8 +47,12 @@ final class ExportWorkflow
             }
             $requests = $this->manifest->create($actor, $filter);
             $batch = $requests[0]->SourceReferences['BatchId'];
-            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch): void {
+            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch, $filter): void {
                 foreach ($requests as $request) {
+                    if (in_array($type, FirstOccurrence::TYPES, true)) {
+                        $history ??= FirstOccurrence::history($filter->values['end_date']);
+                        $request->forceFill(['SourceReferences' => [...$request->SourceReferences, 'FirstHistory' => $history]]);
+                    }
                     $request->forceFill(['FilterParameters' => [...$request->FilterParameters,
                         'SubmissionKey' => $key, 'SubmissionDigest' => $digest, 'ReportType' => $type],
                         'ExpiredAt' => now('UTC')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES),
@@ -68,7 +72,7 @@ final class ExportWorkflow
         $filter = MonthlyReportFilter::fromArray($input);
         $filter->authorize($actor);
         $key = $input['submission_key'];
-        $type = isset($filter->values['summary_grouping']) ? 'MONTHLY_SUMMARY' : 'MONTHLY';
+        $type = MonthlyReportFilter::isSummary($filter->values) ? 'MONTHLY_SUMMARY' : 'MONTHLY';
         $digest = hash('sha256', json_encode([$filter->values, 'monthly', $type], JSON_THROW_ON_ERROR));
 
         return DB::transaction(function () use ($actor, $filter, $type, $key, $digest): string {
@@ -158,13 +162,16 @@ final class ExportWorkflow
     {
         Gate::forUser($actor)->authorize(Permission::SelectExportFilters->value);
         $requests = self::batchQuery($batch, (int) $actor->Id)
-            ->select(['Id', 'Status', 'ExpiredAt'])
+            ->select(['Id', 'Status', 'ExpiredAt', 'ErrorMessage'])
             ->selectRaw("JSON_VALUE(SourceReferences, '$.BatchArtifact.FilePath') AS ArtifactPath")
-            ->selectRaw("JSON_VALUE(SourceReferences, '$.WorkbookProgressStage') AS ProgressStage")->get();
+            ->selectRaw("JSON_VALUE(SourceReferences, '$.WorkbookProgressStage') AS ProgressStage")
+            ->selectRaw("JSON_VALUE(SourceReferences, '$.DownloadAttempt') AS DownloadAttempt")
+            ->selectRaw("JSON_VALUE(SourceReferences, '$.DownloadState') AS DownloadState")->get();
         abort_if($requests->isEmpty(), 404);
         $first = $requests->first();
         $expired = $requests->contains(fn ($r) => $r->Status === 'EXPIRED' || $r->ExpiredAt?->isPast());
-        $failed = $requests->contains(fn ($r) => in_array($r->Status, ['FAILED', 'CANCELLED'], true));
+        $failure = $requests->first(fn ($r) => in_array($r->Status, ['FAILED', 'CANCELLED'], true));
+        $failed = $failure !== null;
         $ready = ! $expired && ! $failed && $requests->every(fn ($r) => $r->Status === 'COMPLETED')
             && $first->ArtifactPath !== null;
         $working = $requests->contains(fn ($r) => in_array($r->Status, ['PROCESSING', 'COMPLETED'], true));
@@ -193,6 +200,9 @@ final class ExportWorkflow
             'completed' => $completed, 'total' => $total,
             'progress_percent' => $progress, 'progress_phase' => $phase,
             'download_url' => $ready ? route('exports.download', ['batch' => $batch]) : null,
-            'message' => $failed ? 'Export gagal. Periksa filter atau kapasitas laporan, lalu buat permintaan baru.' : null];
+            'download_attempt' => $ready ? $first->DownloadAttempt : null,
+            'download_state' => $ready ? $first->DownloadState : null,
+            'message' => $expired ? 'Masa unduh laporan sudah habis. Silakan export kembali.'
+                : ($failed ? ExportFailureNotice::stored($failure->ErrorMessage) : null)];
     }
 }

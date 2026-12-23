@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Support\Exports\ExcelReportNumbers;
 use App\Support\Exports\ExportFiles;
 use App\Support\Exports\ExportRejected;
+use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -21,13 +22,15 @@ final class MonthlySummaryExcelReportGenerator
 {
     private const string QTY_FORMAT = '#,##0.###;[Red]-#,##0.###;0';
 
-    private const string PERCENT_FORMAT = '0.00%;[Red]-0.00%;0.00%';
+    private const string PERCENT_FORMAT = '0%;[Red]-0%;0%';
 
     public function __construct(private readonly MonthlySummaryDataProvider $provider) {}
 
     public function generate(User $actor, array $filters, ?callable $progress = null): array
     {
+        $started = hrtime(true);
         $data = $this->provider->aggregate($actor, $filters);
+        $aggregateMs = (hrtime(true) - $started) / 1e6;
         if ($progress !== null) {
             $progress(1);
         }
@@ -41,14 +44,18 @@ final class MonthlySummaryExcelReportGenerator
         $temporary = $destination.'.tmp';
         $book = new Spreadsheet;
         try {
+            $writeStarted = hrtime(true);
             $this->writeWorkbook($book, $data);
+            $writeMs = (hrtime(true) - $writeStarted) / 1e6;
             if ($progress !== null) {
                 $progress(2);
             }
+            $saveStarted = hrtime(true);
             $writer = new Xlsx($book);
             $writer->setPreCalculateFormulas(false);
             $writer->save($temporary);
             unset($writer);
+            $saveMs = (hrtime(true) - $saveStarted) / 1e6;
             $size = filesize($temporary);
             if ($size === false || $size < 1) {
                 throw new RuntimeException('Monthly Summary workbook was not written.');
@@ -59,6 +66,18 @@ final class MonthlySummaryExcelReportGenerator
             if (! rename($temporary, $destination)) {
                 throw new RuntimeException('Could not publish Monthly Summary workbook.');
             }
+
+            Log::info('Monthly Summary workbook timing.', [
+                'group_count' => count($data['groups']),
+                'month_count' => count($data['months']),
+                'data_rows' => array_sum(array_map(static fn (array $group): int => count($group['rows']), $data['groups'])),
+                'aggregate_ms' => round($aggregateMs, 3),
+                'cell_writing_styling_ms' => round($writeMs, 3),
+                'save_xlsx_ms' => round($saveMs, 3),
+                'total_ms' => round((hrtime(true) - $started) / 1e6, 3),
+                'peak_allocated_bytes' => memory_get_peak_usage(true),
+                'memory_limit' => ini_get('memory_limit'),
+            ]);
 
             return ['FilePath' => $relative, 'FileName' => $name, 'FileSize' => $size, 'ReportType' => 'MONTHLY_SUMMARY'];
         } finally {
@@ -73,10 +92,9 @@ final class MonthlySummaryExcelReportGenerator
     public function writeWorkbook(Spreadsheet $book, array $data): void
     {
         $months = $data['months'];
-        $withCv = $data['with_cv'];
-        $dateCol = $withCv ? 'D' : 'C';
-        $moCol = $withCv ? 'E' : 'D';
-        $firstMonth = $withCv ? 6 : 5;
+        $dateCol = 'C';
+        $moCol = 'D';
+        $firstMonth = 5;
         $lastColIndex = $firstMonth + count($months) - 1;
         $rowCount = 1 + 2 * max(0, count($data['groups']) - 1);
         foreach ($data['groups'] as $group) {
@@ -93,7 +111,7 @@ final class MonthlySummaryExcelReportGenerator
         $sheet = $book->getActiveSheet();
         $sheet->setTitle('Monthly Summary');
         $sheet->setShowGridlines(false);
-        $headers = ['CAR MODEL', 'FAMILY', ...($withCv ? ['CV'] : []), 'SR ISSUE DATE', 'Monthly'];
+        $headers = ['CAR MODEL', 'FAMILY', 'SR ISSUE DATE', 'Monthly'];
         foreach ($headers as $i => $header) {
             $this->text($sheet, Coordinate::stringFromColumnIndex($i + 1).'1', $header);
         }
@@ -110,9 +128,6 @@ final class MonthlySummaryExcelReportGenerator
         }
         $sheet->getColumnDimension('A')->setWidth(17);
         $sheet->getColumnDimension('B')->setWidth(18);
-        if ($withCv) {
-            $sheet->getColumnDimension('C')->setWidth(24);
-        }
         $sheet->getColumnDimension($dateCol)->setWidth(17);
         $sheet->getColumnDimension($moCol)->setWidth(12);
         $sheet->getRowDimension(1)->setRowHeight(25);
@@ -130,11 +145,6 @@ final class MonthlySummaryExcelReportGenerator
             foreach ($group['rows'] as $item) {
                 $this->text($sheet, 'A'.$row, $group['model']);
                 $this->text($sheet, 'B'.$row, $group['family'] ?? 'N/A');
-                if ($withCv) {
-                    $this->text($sheet, 'C'.$row, match ((int) $group['cv_state']) {
-                        1 => $group['cv'], 2 => 'N/A (CV ganda)', default => 'N/A (tanpa CV)',
-                    });
-                }
                 $sheet->setCellValueExplicit($dateCol.$row, Date::PHPToExcel(new \DateTimeImmutable($item['date'].'T00:00:00Z')), DataType::TYPE_NUMERIC);
                 if ($item['mo']) {
                     $this->text($sheet, $moCol.$row, 'MO');
@@ -159,10 +169,9 @@ final class MonthlySummaryExcelReportGenerator
             foreach ($months as $i => $month) {
                 $col = Coordinate::stringFromColumnIndex($firstMonth + $i);
                 [$delta, $rate] = $group['diff'][$month];
-                $lastRows = array_slice($group['rows'], -2);
                 $partial = false;
-                foreach ($lastRows as $endpoint) {
-                    $coverage = $endpoint['coverage'][$month] ?? null;
+                foreach ($group['diff_rows'][$month] as $index) {
+                    $coverage = $group['rows'][$index]['coverage'][$month] ?? null;
                     $partial = $partial || ($coverage !== null && $coverage['known'] < $coverage['total']);
                 }
                 foreach ([[$row, $delta, false], [$row + 1, $rate, true]] as [$r, $value, $percent]) {

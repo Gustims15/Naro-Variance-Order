@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Gate;
 
 final class MonthlyReportDataProvider
 {
-    public static function monthlyOrderRows(array $filters, array $carmakerScope = [], array $snapshotVersionIds = []): Builder
+    public static function monthlyOrderRows(array $filters, array $carmakerScope = [], array $snapshotVersionIds = [], bool $optionsOnly = false): Builder
     {
-        $summary = isset($filters['summary_grouping']);
+        $summary = MonthlyReportFilter::isSummary($filters);
         $detailJoin = $summary ? 'leftJoin' : 'join';
         $query = DB::table('dbo.SnapshotProducts as p')
             ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'p.SnapshotWorksheetId')
@@ -21,16 +21,27 @@ final class MonthlyReportDataProvider
             ->join('dbo.Snapshots as s', 's.Id', '=', 'v.SnapshotId')
             ->join('dbo.ImportBatches as b', 'b.Id', '=', 'v.ImportBatchId')
             ->join('dbo.SnapshotPeriods as period', 'period.SnapshotWorksheetId', '=', 'worksheet.Id')
-            ->$detailJoin('dbo.SnapshotOrderDetails as detail', function ($join): void {
-                $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
-                    ->on('detail.SnapshotProductId', '=', 'p.Id')
-                    ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
-            })
             ->where('v.IsDeleted', false)
             ->where('b.IsDeleted', false)
             ->where('b.Status', 'COMPLETED')
             ->whereNotNull('period.TimeChartYear')
             ->whereNotNull('period.TimeChartMonth');
+
+        if (! $optionsOnly) {
+            $query->$detailJoin('dbo.SnapshotOrderDetails as detail', function ($join): void {
+                $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
+                    ->on('detail.SnapshotProductId', '=', 'p.Id')
+                    ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
+            });
+        } elseif (! $summary) {
+            // Lookups need only existence, not detail values or duplicate rows.
+            $query->whereExists(function (Builder $detail): void {
+                $detail->selectRaw('1')->from('dbo.SnapshotOrderDetails as detail')
+                    ->whereColumn('detail.SnapshotPeriodId', 'period.Id')
+                    ->whereColumn('detail.SnapshotProductId', 'p.Id')
+                    ->whereColumn('detail.SnapshotWorksheetId', 'worksheet.Id');
+            });
+        }
 
         if ($snapshotVersionIds === []) {
             $query->where('v.IsActive', true);
@@ -65,6 +76,8 @@ final class MonthlyReportDataProvider
             return $query;
         }
 
+        self::applyReportCycle($query);
+
         $year = $filters['time_chart_year'] ?? (
             isset($filters['start_period']) ? (int) substr($filters['start_period'], 0, 4) : null
         );
@@ -79,6 +92,43 @@ final class MonthlyReportDataProvider
         }
 
         return $query;
+    }
+
+    /**
+     * Monthly Report only: the snapshot must belong to the same TIME CHART
+     * month as its order periods. The anchor is the worksheet period whose
+     * SR Issue Date equals SnapshotDate, not the snapshot's calendar month.
+     * Group unique anchors so ambiguous dates cannot multiply detail rows.
+     */
+    public static function applyReportCycle(
+        Builder $query, string $snapshot = 's', bool $includeUnassigned = false,
+    ): Builder {
+        $anchors = DB::table('dbo.SnapshotPeriods')
+            ->groupBy('SnapshotWorksheetId', 'SrIssueDate')
+            ->select(['SnapshotWorksheetId', 'SrIssueDate'])
+            ->selectRaw('MAX(TimeChartYear) AS CycleYear, MAX(TimeChartMonth) AS CycleMonth, MAX(TimeChartWeek) AS CycleWeek')
+            ->havingRaw('COUNT_BIG(*) = 1');
+
+        return $query->joinSub($anchors, 'report_anchor', function ($join) use ($snapshot): void {
+            $join->on('report_anchor.SnapshotWorksheetId', '=', 'worksheet.Id')
+                ->on('report_anchor.SrIssueDate', '=', $snapshot.'.SnapshotDate');
+        })
+            ->where('report_anchor.CycleYear', '>=', 1)
+            ->whereBetween('report_anchor.CycleMonth', [1, 12])
+            ->whereBetween('report_anchor.CycleWeek', [1, 6])
+            ->where(function (Builder $query) use ($includeUnassigned): void {
+                $query->where(function (Builder $query): void {
+                    $query->whereColumn('period.TimeChartYear', 'report_anchor.CycleYear')
+                        ->whereColumn('period.TimeChartMonth', 'report_anchor.CycleMonth');
+                });
+                if ($includeUnassigned) {
+                    // Keep unassigned records separately for validation only,
+                    // and only within a worksheet anchored to the chosen month.
+                    $query->orWhere(function (Builder $query): void {
+                        $query->whereNull('period.TimeChartYear')->orWhereNull('period.TimeChartMonth');
+                    });
+                }
+            });
     }
 
     /**
@@ -146,12 +196,25 @@ final class MonthlyReportDataProvider
         $unassignedDetails = $unassignedPeriods = $cvValidation = [];
         $detailStrings = [];
         $productImportOrder = [];
-        $source = $this->sourceRows($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate);
+        // Dashboard retains historical period metadata,
+        // but fetch order detail/CV mappings for the two endpoint snapshots.
+        $dashboardScope = ! $includeExportMetadata
+            ? $this->dashboardDetailScope($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate)
+            : null;
+        $verifiedDuplicates = $dashboardScope === null
+            ? []
+            : $this->dashboardVerifiedDuplicates($dashboardScope['worksheets']);
+        $source = $this->sourceRows($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate, $includeExportMetadata, $dashboardScope);
         if ($includeExportMetadata) {
             $source->addSelect('product.SourceRowNumber');
         }
 
         foreach ($source->cursor() as $row) {
+            // Identical marked copies have the same periods as their canonical
+            // row. Exclude before any detail, product or quantity aggregation.
+            if (isset($verifiedDuplicates[(int) $row->ProductId])) {
+                continue;
+            }
             $carmakerId = (int) $row->CarMakerId;
             $modelId = (int) $row->CarModelId;
             $versionId = (int) $row->SnapshotVersionId;
@@ -292,6 +355,7 @@ final class MonthlyReportDataProvider
                 null, // 18: variance_qty
                 'NO_COMPARATOR', // 19: comparison_status
                 $this->sharedDetailString($row->SourceCarName, $detailStrings), // 20: source_car_name
+                ...($includeExportMetadata ? [(int) $row->ProductId] : []), // 21: physical product identity (export only)
             ];
 
             $productGroup = &$products[$snapshotKey][$monthKey][$productKey];
@@ -343,7 +407,7 @@ final class MonthlyReportDataProvider
         }
 
         $coverage = $this->coverage($snapshotMonths, $snapshots, $unassignedPeriods);
-        $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation, $includeExportMetadata);
+        $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation, dashboardOnly: ! $includeExportMetadata);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
         $periodComparisonStatuses = $this->detailStatusCounts($details);
         // Aggregation-only structures need not survive into workbook generation.
@@ -356,6 +420,7 @@ final class MonthlyReportDataProvider
             'snapshots' => array_values($snapshots),
             'monthly_summary' => $variance['summary'],
             'monthly_order_details' => $details,
+            ...($dashboardScope !== null ? ['dashboard_period_dates' => $dashboardScope['dates']] : []),
             'monthly_variance_analysis' => $variance['products'],
             'top_order_changes' => $variance['top'],
             'monthly_breakdown' => $variance['breakdown'],
@@ -371,29 +436,41 @@ final class MonthlyReportDataProvider
         ];
     }
 
-    private function sourceRows(array $filters, int $firstMonth, int $lastMonth, string $firstDate, string $lastDate): Builder
+    private function sourcePeriods(array $filters, int $firstMonth, int $lastMonth, string $firstDate, string $lastDate, bool $monthlyExport = false, bool $includeDetails = false, ?array $dashboardScope = null): Builder
     {
         $snapshotVersionIds = $filters['snapshot_version_ids'] ?? [];
-        $strictMappings = self::strictMappings($filters['customer_ids'], $snapshotVersionIds);
         $query = DB::table('dbo.SnapshotPeriods as period')
             ->join('dbo.SnapshotWorksheets as worksheet', 'worksheet.Id', '=', 'period.SnapshotWorksheetId')
             ->join('dbo.SnapshotVersions as version', 'version.Id', '=', 'worksheet.SnapshotVersionId')
             ->join('dbo.Snapshots as snapshot', 'snapshot.Id', '=', 'version.SnapshotId')
             ->join('dbo.ImportBatches as batch', 'batch.Id', '=', 'version.ImportBatchId')
             ->join('dbo.CarMakers as carmaker', 'carmaker.Id', '=', 'version.CarMakerId')
-            ->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId')
-            ->leftJoin('dbo.SnapshotOrderDetails as detail', function ($join): void {
+            ->join('dbo.CarModels as model', 'model.Id', '=', 'worksheet.CarModelId');
+
+        if ($includeDetails) {
+            $query->leftJoin('dbo.SnapshotOrderDetails as detail', function ($join) use ($dashboardScope): void {
                 $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
                     ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
-            })
-            ->leftJoin('dbo.SnapshotProducts as product', function ($join): void {
+                if ($dashboardScope !== null) {
+                    // Keep LEFT JOIN historical metadata for coverage and Actual vs Forecast.
+                    $join->whereIntegerInRaw('worksheet.Id', $dashboardScope['worksheets']);
+                }
+            })->leftJoin('dbo.SnapshotProducts as product', function ($join): void {
                 $join->on('product.Id', '=', 'detail.SnapshotProductId')
                     ->on('product.SnapshotWorksheetId', '=', 'worksheet.Id');
-            })
-            ->where('version.IsDeleted', false)
+            });
+        }
+
+        $query->where('version.IsDeleted', false)
             ->where('batch.IsDeleted', false)
-            ->where('batch.Status', 'COMPLETED')
-            ->where(function (Builder $query) use ($firstMonth, $lastMonth, $firstDate, $lastDate): void {
+            ->where('batch.Status', 'COMPLETED');
+
+        if ($monthlyExport) {
+            self::applyReportCycle($query, 'snapshot', includeUnassigned: true);
+            $query->whereRaw('(report_anchor.CycleYear * 100 + report_anchor.CycleMonth) BETWEEN ? AND ?', [$firstMonth, $lastMonth]);
+        } else {
+            // Preserve the historic dashboard scope, which is not a report cycle.
+            $query->where(function (Builder $query) use ($firstMonth, $lastMonth, $firstDate, $lastDate): void {
                 $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [$firstMonth, $lastMonth])
                     ->orWhere(function (Builder $query) use ($firstDate, $lastDate): void {
                         $query->where(function (Builder $query): void {
@@ -401,6 +478,7 @@ final class MonthlyReportDataProvider
                         })->whereBetween('snapshot.SnapshotDate', [$firstDate, $lastDate]);
                     });
             });
+        }
 
         if ($snapshotVersionIds !== []) {
             $query->whereIn('version.Id', $snapshotVersionIds);
@@ -414,6 +492,159 @@ final class MonthlyReportDataProvider
         if ($filters['model_ids'] !== []) {
             $query->whereIn('worksheet.CarModelId', $filters['model_ids']);
         }
+
+        return $query;
+    }
+
+    /**
+     * Read the small period catalogue for all active snapshots. Pick endpoints
+     * with the same date/version rule as coverage(); also preserve historical
+     * chart dates which had at least one order row.
+     */
+    private function dashboardDetailScope(array $filters, int $firstMonth, int $lastMonth, string $firstDate, string $lastDate): array
+    {
+        $periods = $this->sourcePeriods($filters, $firstMonth, $lastMonth, $firstDate, $lastDate)
+            ->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [$firstMonth, $lastMonth])
+            ->where('period.TimeChartYear', '>=', 1)
+            ->whereBetween('period.TimeChartMonth', [1, 12])
+            ->select([
+                'version.CarMakerId', 'worksheet.CarModelId', 'worksheet.Id as WorksheetId',
+                'version.Id as SnapshotVersionId', 'snapshot.SnapshotDate',
+                'period.TimeChartYear', 'period.TimeChartMonth', 'period.TimeChartWeek', 'period.SrIssueDate',
+            ])->selectRaw('CASE WHEN EXISTS (
+                SELECT 1 FROM dbo.SnapshotOrderDetails AS d
+                WHERE d.SnapshotPeriodId = period.Id AND d.SnapshotWorksheetId = worksheet.Id
+            ) THEN 1 ELSE 0 END AS HasOrderDetail');
+
+        $timeline = $worksheetIds = $dates = [];
+        foreach ($periods->cursor() as $row) {
+            $carmaker = (int) $row->CarMakerId;
+            $model = (int) $row->CarModelId;
+            $version = (int) $row->SnapshotVersionId;
+            $key = $this->snapshotKey($carmaker, $model, $version);
+            $month = $this->monthKey($carmaker, $model, (int) $row->TimeChartYear, (int) $row->TimeChartMonth);
+            $timeline[$month][$key] = [
+                'snapshot_version_id' => $version,
+                'snapshot_date' => $this->dateString($row->SnapshotDate),
+            ];
+            $worksheetIds[$key][(int) $row->WorksheetId] = true;
+            if ((int) $row->HasOrderDetail === 1 && $row->TimeChartWeek !== null && $row->SrIssueDate !== null) {
+                $dates[(int) $row->TimeChartWeek][$this->dateString($row->SrIssueDate)] = true;
+            }
+        }
+
+        $selectedWorksheets = $selectedVersions = [];
+        foreach ($timeline as $snapshots) {
+            foreach (MonthlyReportComparison::latestPair($snapshots) as $key) {
+                if ($key === null) {
+                    continue;
+                }
+                $selectedWorksheets += $worksheetIds[$key];
+                $selectedVersions[$snapshots[$key]['snapshot_version_id']] = true;
+            }
+        }
+
+        return [
+            'worksheets' => array_keys($selectedWorksheets),
+            'versions' => array_keys($selectedVersions),
+            'dates' => $dates,
+        ];
+    }
+
+    /**
+     * Only suppress explicitly linked copies whose complete identity and
+     * detail sets agree with the original. SQL EXCEPT compares NULLs safely;
+     * a missing row or a different Qty/Cum must keep the copy for review.
+     * Scope the extra query to the compact dashboard endpoint worksheets.
+     *
+     * @return array<int, true>
+     */
+    private function dashboardVerifiedDuplicates(array $worksheetIds): array
+    {
+        if ($worksheetIds === []) {
+            return [];
+        }
+
+        // Materialize only explicitly linked, identity-matching candidate pairs.
+        // Keeping this independent from order detail prevents the optimizer from
+        // planning the two EXCEPTs against the whole worksheet's product join.
+        $pairs = DB::table('dbo.SnapshotProducts as duplicate')
+            ->join('dbo.SnapshotProducts as canonical', function ($join): void {
+                $join->on('canonical.Id', '=', 'duplicate.DuplicateOfProductId')
+                    ->on('canonical.SnapshotWorksheetId', '=', 'duplicate.SnapshotWorksheetId');
+            })
+            ->whereIntegerInRaw('duplicate.SnapshotWorksheetId', $worksheetIds)
+            ->whereNotNull('duplicate.DuplicateOfProductId')
+            ->whereNull('canonical.DuplicateOfProductId')
+            ->whereRaw(<<<'SQL'
+                NOT EXISTS (
+                    SELECT CONVERT(varbinary(8000), duplicate.ProductNo),
+                        CONVERT(varbinary(8000), duplicate.Family),
+                        CONVERT(varbinary(8000), duplicate.JigType),
+                        CONVERT(varbinary(8000), duplicate.SourceCarName),
+                        CONVERT(varbinary(8000), duplicate.LineNumber),
+                        duplicate.OpeningBalance,
+                        CONVERT(varbinary(8000), duplicate.OpeningBalanceSource)
+                    EXCEPT
+                    SELECT CONVERT(varbinary(8000), canonical.ProductNo),
+                        CONVERT(varbinary(8000), canonical.Family),
+                        CONVERT(varbinary(8000), canonical.JigType),
+                        CONVERT(varbinary(8000), canonical.SourceCarName),
+                        CONVERT(varbinary(8000), canonical.LineNumber),
+                        canonical.OpeningBalance,
+                        CONVERT(varbinary(8000), canonical.OpeningBalanceSource)
+                )
+                SQL)
+            ->get(['duplicate.Id as DuplicateId', 'canonical.Id as CanonicalId']);
+
+        $verified = [];
+        // Each branch has two fixed, bound product IDs. The existing unique
+        // (SnapshotProductId, SnapshotPeriodId) index can be used directly.
+        // Preserve the exact SQL set equality (both directions, including NULL)
+        // rather than substituting checksums or PHP string/decimal comparisons.
+        $branch = <<<'SQL'
+            SELECT CAST(? AS int) AS Id
+            WHERE NOT EXISTS (
+                SELECT SnapshotPeriodId, OriginalQty, OriginalCum, CalculatedCum, CumValidationStatus
+                FROM dbo.SnapshotOrderDetails WHERE SnapshotProductId = ?
+                EXCEPT
+                SELECT SnapshotPeriodId, OriginalQty, OriginalCum, CalculatedCum, CumValidationStatus
+                FROM dbo.SnapshotOrderDetails WHERE SnapshotProductId = ?
+            )
+            AND NOT EXISTS (
+                SELECT SnapshotPeriodId, OriginalQty, OriginalCum, CalculatedCum, CumValidationStatus
+                FROM dbo.SnapshotOrderDetails WHERE SnapshotProductId = ?
+                EXCEPT
+                SELECT SnapshotPeriodId, OriginalQty, OriginalCum, CalculatedCum, CumValidationStatus
+                FROM dbo.SnapshotOrderDetails WHERE SnapshotProductId = ?
+            )
+            SQL;
+
+        // Bound both statement complexity and SQL Server parameter count
+        // (20 branches, 100 parameters per batch). No detail rows leave SQL.
+        foreach ($pairs->chunk(20) as $batch) {
+            $bindings = [];
+            foreach ($batch as $pair) {
+                $duplicateId = (int) $pair->DuplicateId;
+                $canonicalId = (int) $pair->CanonicalId;
+                array_push($bindings, $duplicateId, $duplicateId, $canonicalId, $canonicalId, $duplicateId);
+            }
+            $sql = implode("\nUNION ALL\n", array_fill(0, $batch->count(), $branch));
+            foreach (DB::select($sql, $bindings) as $row) {
+                $verified[(int) $row->Id] = true;
+            }
+        }
+
+        return $verified;
+    }
+
+    private function sourceRows(array $filters, int $firstMonth, int $lastMonth, string $firstDate, string $lastDate, bool $monthlyExport = false, ?array $dashboardScope = null): Builder
+    {
+        $snapshotVersionIds = $filters['snapshot_version_ids'] ?? [];
+        $strictMappings = $dashboardScope === null
+            ? self::strictMappings($filters['customer_ids'], $snapshotVersionIds)
+            : self::strictMappings([], $dashboardScope['versions']);
+        $query = $this->sourcePeriods($filters, $firstMonth, $lastMonth, $firstDate, $lastDate, $monthlyExport, true, $dashboardScope);
 
         return $query->leftJoinSub($strictMappings, 'strict_cv', function ($join): void {
             $join->on('strict_cv.SnapshotVersionId', '=', 'version.Id')
@@ -451,7 +682,6 @@ final class MonthlyReportDataProvider
     public static function strictMappings(
         array $carmakerIds = [],
         array $snapshotVersionIds = [],
-        bool $allCarMakersWhenEmpty = false,
     ): Builder {
         $query = DB::table('dbo.SnapshotVersions as bound')
             ->join('dbo.ImportBatches as batch', 'batch.Id', '=', 'bound.ImportBatchId')
@@ -478,8 +708,6 @@ final class MonthlyReportDataProvider
             $query->whereIn('bound.Id', $snapshotVersionIds);
         } elseif ($carmakerIds !== []) {
             $query->whereIn('bound.CarMakerId', $carmakerIds)->where('bound.IsActive', true);
-        } elseif ($allCarMakersWhenEmpty) {
-            $query->where('bound.IsActive', true);
         } else {
             $query->whereRaw('1 = 0');
         }
@@ -545,9 +773,13 @@ final class MonthlyReportDataProvider
                 ];
             }
 
-            $complete = array_keys(array_filter($snapshotStatuses, static fn (string $status): bool => $status === 'VERIFIED_COMPLETE'));
-            usort($complete, static fn (string $left, string $right): int => [$snapshots[$left]['snapshot_date'], $snapshots[$left]['snapshot_version_id']]
-                <=> [$snapshots[$right]['snapshot_date'], $snapshots[$right]['snapshot_version_id']]);
+            // Both dashboard and export compare the newest two distinct dates.
+            // Do not silently substitute an older complete version.
+            [$baselineKey, $latestKey] = MonthlyReportComparison::latestPair(array_intersect_key($snapshots, $versionSets));
+            if ($baselineKey !== null && ($snapshotStatuses[$baselineKey] !== 'VERIFIED_COMPLETE'
+                || $snapshotStatuses[$latestKey] !== 'VERIFIED_COMPLETE')) {
+                $reasons[] = 'LATEST_PAIR_INCOMPLETE';
+            }
             $coverage[$monthKey] += [
                 'customer_id' => $snapshot['customer_id'] ?? null,
                 'customer_name' => $snapshot['customer_name'] ?? null,
@@ -559,8 +791,8 @@ final class MonthlyReportDataProvider
                 'coverage_status' => $verified ? 'VERIFIED' : 'UNVERIFIED',
                 'coverage_reasons' => $reasons,
                 'unassigned_metadata_present' => $unknownPeriods,
-                'baseline_snapshot_key' => $complete[0] ?? null,
-                'latest_snapshot_key' => $complete === [] ? null : $complete[array_key_last($complete)],
+                'baseline_snapshot_key' => $baselineKey,
+                'latest_snapshot_key' => $latestKey,
             ];
         }
 
@@ -577,7 +809,7 @@ final class MonthlyReportDataProvider
         array &$details,
         array $snapshots,
         array $cvValidation,
-        bool $includeSnapshotTotals,
+        bool $dashboardOnly,
     ): array {
         $summaries = $varianceRows = $breakdown = $withoutComparator = [];
         $top = ['increases' => [], 'decreases' => []];
@@ -595,9 +827,11 @@ final class MonthlyReportDataProvider
             $baselineKey = $monthCoverage['baseline_snapshot_key'];
             $latestKey = $monthCoverage['latest_snapshot_key'];
             $pairAvailable = $monthCoverage['coverage_status'] === 'VERIFIED'
-                && $baselineKey !== null && $latestKey !== null && $baselineKey !== $latestKey;
-            $baselineProducts = $pairAvailable ? ($products[$baselineKey][$monthKey] ?? []) : [];
-            $latestProducts = $pairAvailable ? ($products[$latestKey][$monthKey] ?? []) : [];
+                && $baselineKey !== null && $latestKey !== null && $baselineKey !== $latestKey
+                && ($snapshotRows[$baselineKey]['coverage_status'] ?? null) === 'VERIFIED_COMPLETE'
+                && ($snapshotRows[$latestKey]['coverage_status'] ?? null) === 'VERIFIED_COMPLETE';
+            $baselineProducts = ($pairAvailable || $dashboardOnly) && $baselineKey !== null ? ($products[$baselineKey][$monthKey] ?? []) : [];
+            $latestProducts = ($pairAvailable || $dashboardOnly) && $latestKey !== null ? ($products[$latestKey][$monthKey] ?? []) : [];
             $endpointProductKeys = array_fill_keys(array_merge(
                 array_keys($baselineProducts),
                 array_keys($latestProducts),
@@ -605,9 +839,28 @@ final class MonthlyReportDataProvider
             $periodStatuses = $pairAvailable
                 ? $this->productPeriodStatuses($baselineKey, $latestKey, $monthKey, $detailIndexes, $details)
                 : [];
+            if ($pairAvailable) {
+                foreach ($periodStatuses as $productKey => $periodStatus) {
+                    // Equal incomplete subsets must not masquerade as monthly totals.
+                    if ($periodStatus === 'COMPARABLE' && (
+                        count($detailIndexes[$baselineKey][$monthKey][$productKey] ?? []) !== $snapshotRows[$baselineKey]['period_count']
+                        || count($detailIndexes[$latestKey][$monthKey][$productKey] ?? []) !== $snapshotRows[$latestKey]['period_count']
+                    )) {
+                        $periodStatuses[$productKey] = 'PERIOD_MISSING';
+                    }
+                }
+            }
             $allProductKeys = [];
             foreach ($productsByMonth[$monthKey] ?? [] as $productKeys) {
                 $allProductKeys += array_fill_keys($productKeys, true);
+            }
+
+            $historyProductCount = count($allProductKeys);
+
+            // Dashboard population is the two endpoints, even when comparison
+            // is unavailable. Older-only products must not inflate the donut.
+            if ($dashboardOnly) {
+                $allProductKeys = $endpointProductKeys;
             }
 
             $productChanges = [];
@@ -645,7 +898,7 @@ final class MonthlyReportDataProvider
                     'percentage' => null,
                     'comparison_status' => $status,
                     'period_comparison_status' => $periodStatuses[$productKey] ?? null,
-                    'duplicate_product' => (bool) (($initial['duplicate_product'] ?? false) || ($latest['duplicate_product'] ?? false)),
+                    'duplicate_product' => count($initial['product_ids'] ?? []) > 1 || count($latest['product_ids'] ?? []) > 1,
                 ];
                 if ($status === 'COMPARABLE') {
                     $change['variance_qty'] = MonthlyDecimal::subtract($change['latest_qty'], $change['initial_qty']);
@@ -690,8 +943,8 @@ final class MonthlyReportDataProvider
                 'model_type' => $monthCoverage['model_type'],
                 'year' => $monthCoverage['year'],
                 'month' => $monthCoverage['month'],
-                'total_products' => $pairAvailable ? count($endpointProductKeys) : count($allProductKeys),
-                'products_in_history' => count($allProductKeys),
+                'total_products' => ($pairAvailable || $dashboardOnly) ? count($endpointProductKeys) : count($allProductKeys),
+                'products_in_history' => $historyProductCount,
                 'initial_qty' => $initialTotal,
                 'latest_qty' => $latestTotal,
                 'increase_qty' => $varianceTotal === null ? null : $this->sumBySign($productChanges, 1),
@@ -711,9 +964,13 @@ final class MonthlyReportDataProvider
                 'percentage_denominator' => $initialTotal,
                 'cv_validation' => $cvValidation[$monthKey] ?? [],
                 'source_snapshots' => array_values($snapshotRows),
-                ...($includeSnapshotTotals ? [
-                    'snapshot_totals' => $this->snapshotTotals($snapshotRows, $monthKey, $products, $detailIndexes),
-                ] : []),
+                // Dashboard needs both full endpoint totals; export keeps all historical totals.
+                'snapshot_totals' => $this->snapshotTotals(
+                    $dashboardOnly ? array_intersect_key($snapshotRows, array_fill_keys(
+                        array_filter([$baselineKey, $latestKey], static fn ($key): bool => $key !== null), true,
+                    )) : $snapshotRows,
+                    $monthKey, $products, $detailIndexes,
+                ),
             ];
 
             if (! $pairAvailable) {

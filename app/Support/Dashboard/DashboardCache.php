@@ -12,12 +12,9 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
-/**
- * Private, disposable dashboard summaries. The database remains the source of truth.
- */
 final class DashboardCache
 {
-    private const string FORMAT = 'dashboard-summary-v4-carlane';
+    private const string FORMAT = 'dashboard-summary-v4-carlane-period-total-kpi-v1';
 
     private const int TTL = 86400;
 
@@ -30,14 +27,14 @@ final class DashboardCache
     /** @return array{0: array, 1: string} */
     public function monthly(User $actor, ?int $carmaker, ?int $model, string $month): array
     {
-        return $this->remember($actor, ['monthly', $carmaker, $model, $month],
+        return $this->remember($actor, ['monthly-wow-compact-v4-period-variance', $carmaker, $model, $month],
             fn (): array => $this->reader->monthly($actor, $carmaker, $model, $month));
     }
 
     /** @return array{0: array, 1: string} */
     public function weekly(User $actor, ?int $carmaker, ?int $model, ?string $start, ?string $end): array
     {
-        return $this->remember($actor, ['weekly', $carmaker, $model, $start, $end],
+        return $this->remember($actor, ['weekly-wow-v2', $carmaker, $model, $start, $end],
             fn (): array => $this->reader->weekly($carmaker, $model, $start, $end));
     }
 

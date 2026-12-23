@@ -18,36 +18,47 @@
         </header>
 
         <div class="card-body user-directory-body">
-            <form class="user-directory-filters" method="GET" action="{{ route('users.index') }}" data-user-submit>
-                <div class="field">
-                    <label for="userSearch">Cari pengguna</label>
-                    <input class="form-control" type="search" id="userSearch" name="search" maxlength="100"
-                           value="{{ $filters['search'] ?? '' }}" placeholder="Nama, username, atau NIK">
-                </div>
-                <div class="field">
-                    <label for="userRoleFilter">Peran</label>
-                    <select class="form-control" id="userRoleFilter" name="role">
+            <form class="users-filters" method="GET"
+                    action="{{ route('users.index') }}" data-user-submit>
+
+                    <input class="form-control" type="search"
+                        id="userSearch" name="search" maxlength="100"
+                        value="{{ $filters['search'] ?? '' }}"
+                        placeholder="Nama, username, atau NIK"
+                        aria-label="Cari pengguna">
+
+                    <select class="form-control" id="userRoleFilter"
+                            name="role" aria-label="Filter peran">
                         <option value="">Semua peran</option>
                         @foreach ($roles as $role)
-                            <option value="{{ $role->value }}" @selected(($filters['role'] ?? '') === $role->value)>{{ $role->label() }}</option>
+                            <option value="{{ $role->value }}"
+                                @selected(($filters['role'] ?? '') === $role->value)>
+                                {{ $role->label() }}
+                            </option>
                         @endforeach
                     </select>
-                </div>
-                <div class="field">
-                    <label for="userStatusFilter">Status akun</label>
-                    <select class="form-control" id="userStatusFilter" name="status">
+
+                    <select class="form-control" id="userStatusFilter"
+                            name="status" aria-label="Filter status">
                         <option value="">Semua status</option>
-                        <option value="active" @selected(($filters['status'] ?? '') === 'active')>Aktif</option>
-                        <option value="inactive" @selected(($filters['status'] ?? '') === 'inactive')>Nonaktif</option>
+                        <option value="active"
+                            @selected(($filters['status'] ?? '') === 'active')>
+                            Aktif
+                        </option>
+                        <option value="inactive"
+                            @selected(($filters['status'] ?? '') === 'inactive')>
+                            Nonaktif
+                        </option>
                     </select>
-                </div>
-                <div class="user-filter-actions">
+
                     <button class="btn btn-primary" type="submit">Cari</button>
+
                     @if (array_filter($filters))
-                        <a class="btn btn-secondary" href="{{ route('users.index') }}">Reset</a>
+                        <a class="btn btn-secondary"
+                        href="{{ route('users.index') }}">Reset</a>
                     @endif
-                </div>
-            </form>
+
+                </form>
 
             <div class="table-responsive user-directory-table" tabindex="0" role="region" aria-label="Daftar pengguna">
                 <table class="data-table">
@@ -55,7 +66,8 @@
                         <tr>
                             <th scope="col">Pengguna</th>
                             <th scope="col">NIK</th>
-                            <th scope="col">Akses</th>
+                            <th scope="col">Peran</th>
+                            <th scope="col">Status</th>
                             <th scope="col">Aksi</th>
                         </tr>
                     </thead>
@@ -64,7 +76,21 @@
                             <tr>
                                 <th scope="row">@include('users.account-identity')</th>
                                 <td>{{ $account->Nik }}</td>
-                                <td>@include('users.account-badges')</td>
+                                <td>
+                                    <div class="user-account-badges">
+                                        <span class="carmaker-status user-role-badge"
+                                            data-role="{{ $account->Role->value }}">
+                                            {{ $account->Role->label() }}
+                                        </span>
+                                    </div>
+                                </td>
+
+                                <td>
+                                    <span class="carmaker-status"
+                                        data-status="{{ $account->IsActive ? 'active' : 'inactive' }}">
+                                        {{ $account->IsActive ? 'Aktif' : 'Nonaktif' }}
+                                    </span>
+                                </td>
                                 <td>
                                     @can('update', $account)
                                         <button type="button" class="btn btn-secondary action-icon-btn" popovertarget="user-actions-{{ $account->Id }}"
@@ -95,7 +121,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="4" class="empty-row">{{ array_filter($filters) ? 'Tidak ada pengguna yang cocok.' : 'Belum ada data pengguna.' }}</td></tr>
+                            <tr><td colspan="5" class="empty-row">{{ array_filter($filters) ? 'Tidak ada pengguna yang cocok.' : 'Belum ada data pengguna.' }}</td></tr>
                         @endforelse
                     </tbody>
                 </table>

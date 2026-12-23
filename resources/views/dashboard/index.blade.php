@@ -1,6 +1,20 @@
 @extends('layouts.app')
 
-@section('title', 'Ringkasan Dashboard')
+@section('title', 'Dashboard')
+
+@section('navbar-context')
+    <div class="dashboard-navbar-scope" role="group" aria-label="Filter dashboard aktif" aria-live="polite">
+        <span class="dashboard-scope-chip dashboard-scope-maker">
+            <strong id="dashboardScopeCarMaker" class="dashboard-scope-value">{{ $carmakers->pluck('CarMakerName')->unique()->implode(', ') ?: '—' }}</strong>
+        </span>
+        <span class="dashboard-scope-chip dashboard-scope-lane">
+            <strong id="dashboardScopeCarLane" class="dashboard-scope-value">{{ $dashboardCarLaneNames->implode(', ') ?: '—' }}</strong>
+        </span>
+        <span class="dashboard-scope-chip dashboard-scope-period">
+            <strong id="dashboardScopePeriod" class="dashboard-scope-value">Weekly</strong>
+        </span>
+    </div>
+@endsection
 
 @section('navbar-actions')
 
@@ -36,12 +50,7 @@
 @endphp
 
 <div class="dashboard-page" id="dashboardPage" data-dashboard-url="{{ route('dashboard') }}">
-    <div class="dashboard-monitoring" id="dashboardMonitoring">
-        <strong id="dashboardScope">Semua CarMaker · Semua CarLane</strong>
-        <span id="dashboardStatus" role="status" aria-live="polite">Memuat data...</span>
-    </div>
-
-    <section class="dashboard-kpi-grid" aria-label="Ringkasan order" aria-describedby="dashboardMonitoring">
+    <section class="dashboard-kpi-grid" aria-label="Ringkasan order">
         @foreach ($kpis as $id => $label)
             <article class="card dashboard-kpi-card">
                 <div class="kpi-label">{{ $label }}</div>
@@ -57,6 +66,8 @@
         @endforeach
     </section>
 
+    <div class="dashboard-data-notice" id="dashboardStatus" role="status" aria-live="polite" data-state="loading"></div>
+
     <section class="dashboard-chart-grid" aria-label="Analisis order">
         <article class="card dashboard-chart-card">
             <header class="dashboard-chart-header">
@@ -67,7 +78,7 @@
         </article>
         <article class="card dashboard-chart-card">
             <header class="dashboard-chart-header">
-                <h2>Actual vs Forecast</h2>
+                <h2>Forecast vs Actual</h2>
                 <span class="dashboard-chart-tag">Qty per SR Issue Date · sesuai ketersediaan data</span>
             </header>
             <div class="dashboard-chart-body" id="actualForecastChart">Memuat data...</div>
@@ -81,65 +92,58 @@
         </article>
         <article class="card dashboard-chart-card">
             <header class="dashboard-chart-header">
-                <h2>Variance Distribution</h2>
-                <span class="dashboard-chart-tag" id="distributionContext">Klasifikasi snapshot minggu terakhir</span>
+                <h2>Order by Family</h2>
+                <span class="dashboard-chart-tag" id="orderFamilyContext">Qty SR terakhir</span>
             </header>
-            <div class="dashboard-chart-body" id="varianceDistributionChart">Memuat data...</div>
+            <div class="dashboard-chart-body" id="orderFamilyChart">Memuat data...</div>
         </article>
     </section>
 
     <dialog class="modal" id="filterModal"
             aria-labelledby="filterModalTitle">
-        <header class="modal-header">
-            <h2 id="filterModalTitle">Filter Dashboard</h2>
-            <button type="button"
-                    class="modal-close"
-                    data-close-modal
-                    aria-label="Tutup">
-                &times;
-            </button>
-        </header>
-
         <form id="dashboardFilterForm">
-            <div class="modal-body">
-                <div class="field">
-                    <label for="dashboardCarMaker">CarMaker</label>
-                    <select class="form-control"
-                            id="dashboardCarMaker"
-                            name="customer_id">
-                        <option value="all">Semua CarMaker</option>
-                        @foreach ($carmakers as $carmaker)
-                            <option value="{{ $carmaker->Id }}">
-                                {{ $carmaker->CarMakerName }}{{ $carmaker->IsActive ? '' : ' (Nonaktif)' }}
-                            </option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="field">
-                    <label for="dashboardModelType">CarLane</label>
-                    <select class="form-control"
-                            id="dashboardModelType"
-                            name="car_model_id"
-                            data-source-url="{{ route('car-models.index') }}"
-                            aria-describedby="dashboardModelTypeStatus"
-                            disabled>
-                        <option value="all">Semua CarLane</option>
-                    </select>
-
-                    <small id="dashboardModelTypeStatus"
-                        class="dashboard-field-status"
-                        role="status"
-                        aria-live="polite">
-                        Belum ada CarLane yang tersedia.
-                    </small>
-                </div>
-
-                <fieldset class="dashboard-period-mode">
-                    <legend>Jenis Periode</legend>
+            <header class="modal-header">
+                <h2 id="filterModalTitle">Filter Dashboard</h2>
+                <fieldset class="dashboard-period-mode" aria-label="Jenis periode">
                     <label><input type="radio" name="dashboard_mode" value="weekly" checked> Weekly</label>
                     <label><input type="radio" name="dashboard_mode" value="monthly"> Monthly</label>
                 </fieldset>
+                <button type="button"
+                        class="modal-close"
+                        data-close-modal
+                        aria-label="Tutup">
+                    &times;
+                </button>
+            </header>
+
+            <div class="modal-body">
+                <div class="dashboard-filter-scope">
+                    <div class="field">
+                        <label for="dashboardCarMaker">CarMaker</label>
+                        <select class="form-control"
+                                id="dashboardCarMaker"
+                                name="customer_id">
+                            <option value="all">Semua CarMaker</option>
+                            @foreach ($carmakers as $carmaker)
+                                <option value="{{ $carmaker->Id }}" data-name="{{ $carmaker->CarMakerName }}">
+                                    {{ $carmaker->CarMakerName }}{{ $carmaker->IsActive ? '' : ' (Nonaktif)' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div class="field">
+                        <label for="dashboardModelType">CarLane</label>
+                        <select class="form-control"
+                                id="dashboardModelType"
+                                name="car_model_id"
+                                data-source-url="{{ route('car-models.index') }}"
+                                aria-describedby="dashboardModelTypeStatus"
+                                disabled>
+                            <option value="all">Semua CarLane</option>
+                        </select>
+                    </div>
+                </div>
                 <div class="dashboard-date-grid" id="dashboardWeeklyFields">
                     <div class="field">
                         <label for="dashboardStartDate">Tanggal Awal</label>
@@ -160,7 +164,13 @@
                         <select class="form-control" id="dashboardMonth"></select>
                     </div>
                 </div>
-                <small class="dashboard-field-status" id="dashboardPeriodStatus" role="status"></small>
+                <div class="dashboard-filter-status">
+                    <small id="dashboardModelTypeStatus"
+                           class="dashboard-field-status"
+                           role="status"
+                           aria-live="polite">Belum ada CarLane yang tersedia.</small>
+                    <small class="dashboard-field-status" id="dashboardPeriodStatus" role="status"></small>
+                </div>
             </div>
 
             <footer class="modal-footer">
@@ -172,7 +182,7 @@
                 <button type="submit"
                         class="btn btn-primary"
                         id="applyDashboardFilter">
-                    Terapkan
+                    Terapkan Filter
                 </button>
             </footer>
         </form>

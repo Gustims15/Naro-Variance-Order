@@ -2,7 +2,6 @@
 
 namespace App\Support\Exports;
 
-use App\Enums\ActivityEvent;
 use App\Models\ExportRequest;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
@@ -51,13 +50,11 @@ final class CleanupExports implements ShouldQueue
                     if (! $rows->contains(fn ($r) => $r->ExpiredAt?->isPast())) {
                         continue;
                     }
-                    $audit->runWithContext(new AuditContext('Export cleanup'), function () use ($audit, $rows, $batch): void {
-                        DB::transaction(function () use ($audit, $rows, $batch): void {
+                    $audit->runWithContext(new AuditContext('Export cleanup'), function () use ($rows): void {
+                        DB::transaction(function () use ($rows): void {
                             foreach ($rows as $row) {
                                 $row->forceFill(['Status' => 'EXPIRED'])->saveOrFail();
                             }
-                            $audit->record(ActivityEvent::ExportExpired, null, $rows->first()->Id,
-                                after: ['BatchId' => $batch, 'Status' => 'EXPIRED']);
                         });
                     });
                     foreach ($rows as $row) {

@@ -73,6 +73,7 @@ class ActivityLogController extends Controller
     {
         Gate::forUser($actor)->authorize(Permission::ViewActivityLogs->value);
 
-        return ActivityLog::query()->where('Module', '<>', 'navigation');
+        return ActivityLog::query()->where('Module', '<>', 'navigation')
+            ->where('Action', '<>', ActivityEvent::ExportExpired->value);
     }
 }

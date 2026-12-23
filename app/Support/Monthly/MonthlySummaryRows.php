@@ -79,7 +79,7 @@ final class MonthlySummaryRows
 
     /**
      * @param list<object> $timeline model/date/version/first horizon month
-     * @param iterable<object> $totals one row per version/model/family/CV/month
+     * @param iterable<object> $totals one row per version/model/family/month
      */
     public static function assemble(array $timeline, iterable $totals, array $months): array
     {
@@ -111,10 +111,10 @@ final class MonthlySummaryRows
             if (! self::withinCycle($dates[$model][$day]['horizon'], (int) str_replace('-', '', $month))) {
                 throw new LogicException('Monthly Summary total is outside its five-month cycle.');
             }
-            $key = json_encode([$model, $row->Family, $row->CvState, $row->CvId], JSON_THROW_ON_ERROR);
+            $key = json_encode([$model, $row->Family], JSON_THROW_ON_ERROR);
             $groups[$key] ??= [
                 'model_id' => $model, 'model' => $row->CarModelName, 'family' => $row->Family,
-                'cv' => $row->CvCode, 'cv_state' => $row->CvState, 'cells' => [], 'coverage' => [],
+                'cells' => [], 'coverage' => [],
             ];
             if (array_key_exists($month, $groups[$key]['cells'][$day] ?? [])) {
                 throw new LogicException('Duplicate Monthly Summary total.');
@@ -125,11 +125,11 @@ final class MonthlySummaryRows
             ];
         }
         uasort($groups, static fn (array $a, array $b): int =>
-            [$a['model'], $a['model_id'], $a['family'], $a['cv_state'], $a['cv']]
-            <=> [$b['model'], $b['model_id'], $b['family'], $b['cv_state'], $b['cv']]);
-        $cells = 2 * max(0, count($groups) - 1) * (count($months) + 5);
+            [$a['model'], $a['model_id'], $a['family']]
+            <=> [$b['model'], $b['model_id'], $b['family']]);
+        $cells = 2 * max(0, count($groups) - 1) * (count($months) + 4);
         foreach ($groups as $group) {
-            $cells += (count($dates[$group['model_id']]) + 2) * (count($months) + 5);
+            $cells += (count($dates[$group['model_id']]) + 2) * (count($months) + 4);
             if ($cells > 500000) {
                 throw new \App\Support\Exports\ExportRejected('Monthly Summary terlalu besar. Persempit filter.');
             }
@@ -145,12 +145,26 @@ final class MonthlySummaryRows
             $group['rows'] = $rows;
             unset($group['cells'], $group['coverage']);
             $group['diff'] = [];
-            $last = count($rows) - 1;
+            $group['diff_rows'] = [];
             foreach ($months as $month) {
-                $group['diff'][$month] = self::difference(
-                    $rows[$last - 1]['qty'][$month] ?? null,
-                    $rows[$last]['qty'][$month] ?? null,
-                );
+                $period = (int) str_replace('-', '', $month);
+                $eligible = [];
+                foreach ($rows as $index => $item) {
+                    $snapshot = $dates[$group['model_id']][$item['date']];
+                    if (self::withinCycle($snapshot['horizon'], $period)) {
+                        $eligible[] = $index;
+                    }
+                }
+                // Compare the latest two SRs whose cycle covers this month.
+                // Missing Qty inside that cycle must not be skipped.
+                $indices = array_slice($eligible, -2);
+                $group['diff_rows'][$month] = $indices;
+                $group['diff'][$month] = count($indices) === 2
+                    ? self::difference(
+                        $rows[$indices[0]]['qty'][$month] ?? null,
+                        $rows[$indices[1]]['qty'][$month] ?? null,
+                    )
+                    : [null, null];
             }
         }
         unset($group);
