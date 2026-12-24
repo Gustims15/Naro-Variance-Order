@@ -62,21 +62,28 @@ final class OrderImport
         }
 
         try {
-            return DB::transaction(function () use ($actor, $carmakerId, $date, $data, $disk, $file, $hash, $id, $name, $path, $prefix): ImportBatch {
+            // Pure workbook computations do not need the CarMaker row lock.
+            $normalizedHash = $this->normalizedHash($data['sheets']);
+            $counts = $this->counts($data);
+            $errors = 0;
+            foreach ($data['issues'] as $issue) {
+                if ($issue['Severity'] === 'ERROR') {
+                    $errors++;
+                }
+            }
+            $warnings = count($data['issues']) - $errors;
+
+            return DB::transaction(function () use (
+                $actor, $carmakerId, $date, $data, $disk, $file, $hash, $id, $name, $path, $prefix,
+                $normalizedHash, $counts, $errors, $warnings
+            ): ImportBatch {
                 CarMaker::query()->where('IsActive', true)->lockForUpdate()->findOrFail($carmakerId);
                 [$snapshot, $active] = $this->snapshotState($carmakerId, $date);
                 $preview = $data;
                 $preview['expectedVersion'] = $active?->Id;
                 $preview['cvId'] = $this->cvBindingId($active);
-                $preview['hash'] = $this->normalizedHash($data['sheets']);
-                $preview['counts'] = $this->counts($data);
-                $errors = 0;
-                foreach ($preview['issues'] as $issue) {
-                    if ($issue['Severity'] === 'ERROR') {
-                        $errors++;
-                    }
-                }
-                $warnings = count($preview['issues']) - $errors;
+                $preview['hash'] = $normalizedHash;
+                $preview['counts'] = $counts;
                 $storedPreview = $preview;
                 unset($storedPreview['issues']);
                 if (! $disk->put($prefix.'.json', json_encode($storedPreview, JSON_THROW_ON_ERROR))) {

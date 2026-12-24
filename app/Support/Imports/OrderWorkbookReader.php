@@ -26,6 +26,9 @@ final class OrderWorkbookReader
 
     private const int MAX_WORKBOOK_AREA = 120000;
 
+    // Bound simultaneous XLSX sheets without splitting any individual sheet.
+    private const int XLSX_LOAD_GROUP_AREA = 60000;
+
     private const array HEADER_LABELS = [
         'PRODUCTNO' => 'product', 'PRODUCTNUMBER' => 'product', 'PRODNO' => 'product',
         'CARNAME' => 'car', 'CARMODEL' => 'car', 'FAMILY' => 'family', 'JIGTYPE' => 'jig', 'LINENO' => 'line',
@@ -72,51 +75,81 @@ final class OrderWorkbookReader
                 throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
             }
 
-            try {
-                $workbook = $reader->load($path);
-            } catch (Exception) {
-                throw ValidationException::withMessages(['file' => 'Workbook XLS/XLSX tidak dapat dibaca.']);
+            $groups = [$info];
+            if ($format === IOFactory::READER_XLSX && array_sum($areas) > self::XLSX_LOAD_GROUP_AREA) {
+                $groups = [];
+                $group = [];
+                $groupArea = 0;
+                foreach ($info as $index => $sheetInfo) {
+                    $area = $areas[$index];
+                    if ($group !== [] && $groupArea + $area > self::XLSX_LOAD_GROUP_AREA) {
+                        $groups[] = $group;
+                        $group = [];
+                        $groupArea = 0;
+                    }
+                    $group[] = $sheetInfo;
+                    $groupArea += $area;
+                }
+                if ($group !== []) {
+                    $groups[] = $group;
+                }
             }
 
             try {
-                Date::setExcelCalendar($workbook->getExcelCalendar());
                 $sheets = $issues = $dates = $models = [];
-                foreach ($info as ['worksheetName' => $name]) {
-                    $this->mergeRanges = [];
-                    $sheet = $workbook->getSheetByName($name);
+                foreach ($groups as $group) {
+                    if (count($groups) > 1) {
+                        // Fresh reader per group; retain cached formulas, styles and merges.
+                        $reader = IOFactory::createReader($format);
+                        $reader->setReadEmptyCells(false);
+                        $reader->setIgnoreRowsWithNoCells(true);
+                        $reader->setLoadSheetsOnly(array_column($group, 'worksheetName'));
+                    }
+                    $workbook = $reader->load($path);
+                    Date::setExcelCalendar($workbook->getExcelCalendar());
                     try {
-                        if ($sheet === null) {
-                            throw new RuntimeException('Worksheet tercantum dalam workbook tetapi tidak dapat dibaca.');
-                        }
-                        $layout = $this->layout($sheet);
-                        if ($layout === []) {
-                            $issues[] = $this->issue('WARNING', 'UNRECOGNIZED_WORKSHEET', $name, null, null,
-                                'Worksheet tidak diimpor karena header order tidak dikenali. Periksa isi worksheet sebelum melanjutkan.');
+                        foreach ($group as ['worksheetName' => $name]) {
+                            $this->mergeRanges = [];
+                            $sheet = $workbook->getSheetByName($name);
+                            try {
+                                if ($sheet === null) {
+                                    throw new RuntimeException('Worksheet tercantum dalam workbook tetapi tidak dapat dibaca.');
+                                }
+                                $layout = $this->layout($sheet);
+                                if ($layout === []) {
+                                    $issues[] = $this->issue('WARNING', 'UNRECOGNIZED_WORKSHEET', $name, null, null,
+                                        'Worksheet tidak diimpor karena header order tidak dikenali. Periksa isi worksheet sebelum melanjutkan.');
 
-                            continue;
+                                    continue;
+                                }
+                                // Validate the source title for the existing fingerprint format only.
+                                CarModelName::normalize($name);
+                                if (! isset($layout['car'])) {
+                                    throw new RuntimeException('Header CARNAME atau CARMODEL wajib ada pada worksheet order.');
+                                }
+                                $periods = $this->periods($sheet, $layout, $snapshotDate, $issues);
+                                $products = $this->products($sheet, $layout, $periods, $issues);
+                                if ($products === []) {
+                                    throw new RuntimeException('Worksheet order tidak berisi Product No.');
+                                }
+                                $model = CarLaneIdentity::fromProducts($products);
+                                $modelKey = 'lane:'.$model;
+                                if (isset($models[$modelKey])) {
+                                    throw new RuntimeException('CarLane ganda dalam workbook: '.$model.'. Satu CarLane hanya boleh berada dalam satu worksheet per CarMaker.');
+                                }
+                                $models[$modelKey] = true;
+                                foreach ($periods as $period) {
+                                    $dates[$period['date']] = true;
+                                }
+                                $sheets[] = compact('name', 'model', 'periods', 'products');
+                            } catch (RuntimeException|ValidationException|\InvalidArgumentException $exception) {
+                                $issues[] = $this->issue('ERROR', 'STRUCTURE', $name, null, null, $exception->getMessage());
+                            }
                         }
-                        // Validate the source title for the existing fingerprint format only.
-                        CarModelName::normalize($name);
-                        if (! isset($layout['car'])) {
-                            throw new RuntimeException('Header CARNAME atau CARMODEL wajib ada pada worksheet order.');
-                        }
-                        $periods = $this->periods($sheet, $layout, $snapshotDate, $issues);
-                        $products = $this->products($sheet, $layout, $periods, $issues);
-                        if ($products === []) {
-                            throw new RuntimeException('Worksheet order tidak berisi Product No.');
-                        }
-                        $model = CarLaneIdentity::fromProducts($products);
-                        $modelKey = 'lane:'.$model;
-                        if (isset($models[$modelKey])) {
-                            throw new RuntimeException('CarLane ganda dalam workbook: '.$model.'. Satu CarLane hanya boleh berada dalam satu worksheet per CarMaker.');
-                        }
-                        $models[$modelKey] = true;
-                        foreach ($periods as $period) {
-                            $dates[$period['date']] = true;
-                        }
-                        $sheets[] = compact('name', 'model', 'periods', 'products');
-                    } catch (RuntimeException|ValidationException|\InvalidArgumentException $exception) {
-                        $issues[] = $this->issue('ERROR', 'STRUCTURE', $name, null, null, $exception->getMessage());
+                    } finally {
+                        unset($sheet);
+                        $workbook->disconnectWorksheets();
+                        $workbook = null;
                     }
                 }
                 if ($sheets === []) {

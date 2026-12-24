@@ -53,9 +53,17 @@ final class DashboardRead
 
     // Legacy single-snapshot audit keeps its original horizon.
     // Weekly dashboard can pin latest files independently of the selected SR range.
-    private function readSummary(?int $carmaker, ?int $model, ?string $week, ?array $scope = null, bool $latestAcrossDates = false): array
-    {
-        $periods = $this->periods($carmaker, $model);
+    private function readSummary(
+        ?int $carmaker,
+        ?int $model,
+        ?string $week,
+        ?array $scope = null,
+        bool $latestAcrossDates = false,
+        ?array $knownPeriods = null,
+        bool $comparisonOnly = false,
+        bool $includeComparison = true,
+    ): array {
+        $periods = $knownPeriods ?? $this->periods($carmaker, $model);
         $week ??= $periods[0] ?? null;
         $empty = [
             'periods' => $periods, 'week' => $week,
@@ -84,7 +92,7 @@ final class DashboardRead
             return $empty;
         }
 
-        return DB::transaction(function () use ($range, $carmakerIds, $model, $empty, $scope): array {
+        return DB::transaction(function () use ($range, $carmakerIds, $model, $empty, $scope, $comparisonOnly, $includeComparison): array {
             foreach ($carmakerIds as $id) {
                 VarianceLock::acquire($id);
             }
@@ -99,25 +107,30 @@ final class DashboardRead
             }
             $versionIds = $versions->pluck('Id')->map(static fn ($id): int => (int) $id)->all();
 
-            $qty = $this->orderTotals($versionIds, $model, $scope);
-            $total = $qty->first(static fn ($row): bool => (int) $row->IsTotal === 1);
-            $models = $qty->filter(static fn ($row): bool => (int) $row->IsTotal === 0)
-                ->map(static fn ($row): array => [
-                    'name' => $row->CarMakerName.' / '.$row->ModelName, 'products' => (int) $row->Products,
-                    'model_id' => (int) $row->ModelId,
-                    'qty' => $row->Qty === null ? null : (string) $row->Qty,
-                    'share' => null,
-                ])->values()->all();
+            // Historical rows only supply comparison results and version IDs.
+            $total = null;
+            $models = [];
+            if (! $comparisonOnly) {
+                $qty = $this->orderTotals($versionIds, $model, $scope);
+                $total = $qty->first(static fn ($row): bool => (int) $row->IsTotal === 1);
+                $models = $qty->filter(static fn ($row): bool => (int) $row->IsTotal === 0)
+                    ->map(static fn ($row): array => [
+                        'name' => $row->CarMakerName.' / '.$row->ModelName, 'products' => (int) $row->Products,
+                        'model_id' => (int) $row->ModelId,
+                        'qty' => $row->Qty === null ? null : (string) $row->Qty,
+                        'share' => null,
+                    ])->values()->all();
 
-            $totalQty = isset($total->Qty) ? (string) $total->Qty : null;
-            if ($totalQty !== null && ! ExcelReportNumbers::zero($totalQty)
-                && ! str_starts_with($totalQty, '-')
-                && collect($models)->every(static fn (array $m): bool =>
-                    $m['qty'] !== null && (! str_starts_with($m['qty'], '-') || ExcelReportNumbers::zero($m['qty'])))) {
-                foreach ($models as &$row) {
-                    $row['share'] = ExcelReportNumbers::ratio($row['qty'], $totalQty);
+                $totalQty = isset($total->Qty) ? (string) $total->Qty : null;
+                if ($totalQty !== null && ! ExcelReportNumbers::zero($totalQty)
+                    && ! str_starts_with($totalQty, '-')
+                    && collect($models)->every(static fn (array $m): bool =>
+                        $m['qty'] !== null && (! str_starts_with($m['qty'], '-') || ExcelReportNumbers::zero($m['qty'])))) {
+                    foreach ($models as &$row) {
+                        $row['share'] = ExcelReportNumbers::ratio($row['qty'], $totalQty);
+                    }
+                    unset($row);
                 }
-                unset($row);
             }
 
             $runs = DB::table('dbo.VarianceRuns as run')
@@ -149,31 +162,35 @@ final class DashboardRead
 
             if ($runIds !== [] && count($runIds) === count($versionIds)) {
                 $results = $this->results($runIds, $model);
-                $distribution = (clone $results)->select('r.Classification')
-                    ->selectRaw('COUNT_BIG(*) AS Products')->groupBy('r.Classification')->get()
-                    ->mapWithKeys(static fn ($row): array => [$row->Classification => (int) $row->Products])->all();
+                if (! $comparisonOnly) {
+                    $distribution = (clone $results)->select('r.Classification')
+                        ->selectRaw('COUNT_BIG(*) AS Products')->groupBy('r.Classification')->get()
+                        ->mapWithKeys(static fn ($row): array => [$row->Classification => (int) $row->Products])->all();
 
-                $excludedClasses = ['BASELINE', 'RETAIN', 'NEEDS_REVIEW'];
-                if ($scope !== null) {
-                    $excludedClasses[] = 'NEW_ORDER';
+                    $excludedClasses = ['BASELINE', 'RETAIN', 'NEEDS_REVIEW'];
+                    if ($scope !== null) {
+                        $excludedClasses[] = 'NEW_ORDER';
+                    }
+                    $excluded = array_sum(array_intersect_key($distribution, array_flip($excludedClasses)));
                 }
-                $excluded = array_sum(array_intersect_key($distribution, array_flip($excludedClasses)));
-                $compared = $this->comparison($results, $scope);
-                $sum = $compared->first(static fn ($row): bool => (int) $row->IsTotal === 1);
-                $trend = $compared->filter(static fn ($row): bool => (int) $row->IsTotal === 0)
-                    ->map(static fn ($row): array => [
-                        'date' => substr((string) $row->SrIssueDate, 0, 10),
-                        'previous' => (string) $row->PreviousQty, 'current' => (string) $row->CurrentQty,
-                        'variance' => (string) $row->Delta, 'compared' => (int) $row->Compared,
-                        'variance_rate' => ExcelReportNumbers::zero((string) $row->PreviousQty) ? null
-                            : ExcelReportNumbers::ratio((string) $row->Delta, (string) $row->PreviousQty),
-                    ])->values()->all();
+                if ($includeComparison) {
+                    $compared = $this->comparison($results, $scope);
+                    $sum = $compared->first(static fn ($row): bool => (int) $row->IsTotal === 1);
+                    $trend = $compared->filter(static fn ($row): bool => (int) $row->IsTotal === 0)
+                        ->map(static fn ($row): array => [
+                            'date' => substr((string) $row->SrIssueDate, 0, 10),
+                            'previous' => (string) $row->PreviousQty, 'current' => (string) $row->CurrentQty,
+                            'variance' => (string) $row->Delta, 'compared' => (int) $row->Compared,
+                            'variance_rate' => ExcelReportNumbers::zero((string) $row->PreviousQty) ? null
+                                : ExcelReportNumbers::ratio((string) $row->Delta, (string) $row->PreviousQty),
+                        ])->values()->all();
 
-                if ($sum !== null && (int) $sum->Compared > 0) {
-                    $net = (string) $sum->Delta;
-                    $previous = (string) $sum->PreviousQty;
-                    if (! ExcelReportNumbers::zero($previous)) {
-                        $rate = ExcelReportNumbers::ratio($net, $previous);
+                    if ($sum !== null && (int) $sum->Compared > 0) {
+                        $net = (string) $sum->Delta;
+                        $previous = (string) $sum->PreviousQty;
+                        if (! ExcelReportNumbers::zero($previous)) {
+                            $rate = ExcelReportNumbers::ratio($net, $previous);
+                        }
                     }
                 }
             }
@@ -232,14 +249,16 @@ final class DashboardRead
             if ($start !== null && $weeks !== []) {
                 // Pin the latest active file per selected CarMaker even when
                 // its snapshot date is outside the requested SR date range.
-                $latest = $this->readSummary($carmaker, $model, $start, [$start, $end], true);
+                $latest = $this->readSummary($carmaker, $model, $start, [$start, $end], true,
+                    knownPeriods: $weeks, includeComparison: false);
             }
             if ($start !== null) {
                 for ($date = CarbonImmutable::parse($start); $date->toDateString() <= $end; $date = $date->addWeek()) {
                     $week = $date->toDateString();
                     $weekEnd = min($end, $date->addDays(6)->toDateString());
                     $row = ! in_array($week, $selected, true) ? null
-                        : $this->readSummary($carmaker, $model, $week, [$week, $weekEnd]);
+                        : $this->readSummary($carmaker, $model, $week, [$week, $weekEnd],
+                            knownPeriods: $weeks, comparisonOnly: true);
 
                     $previous = null;
                     foreach ($row['trend'] ?? [] as $point) {
@@ -901,7 +920,13 @@ final class DashboardRead
                 $query->where('ap.TimeChartYear', $year)->where('ap.TimeChartMonth', $number)
                     ->where('fp.TimeChartYear', $year)->where('fp.TimeChartMonth', $number);
             } else {
-                $query->whereBetween('ap.SrIssueDate', [$start, $end]);
+                // The current variance engine persists the latest detail's SR date
+                // in VarianceDetails. Keep all existing period checks, and express
+                // the same bounds on its indexed (VarianceResultId, SrIssueDate).
+                $query->whereBetween('ap.SrIssueDate', [$start, $end])
+                    ->whereBetween('d.SrIssueDate', [$start, $end])
+                    ->whereColumn('d.SrIssueDate', '<=', 'v.ActualUntilDate')
+                    ->whereColumn('d.SrIssueDate', '>', 'prior.ActualUntilDate');
             }
             $rows = $query->select('v.CarMakerId', 'w.CarModelId', 'v.Id', 's.SnapshotDate', 'ap.SrIssueDate')
                 ->selectRaw('MIN(prior.Id) AS PreviousVersionId')
