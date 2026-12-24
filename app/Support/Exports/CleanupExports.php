@@ -88,10 +88,17 @@ final class CleanupExports implements ShouldQueue
                 $this->removeUnreferenced($candidates);
                 $candidates = [];
             }
-            if (! $file->isFile() || $file->isLink() || $file->getMTime() > time() - 3600) {
+            if ($file->isDot() || $file->isLink() || $file->getMTime() > time() - 3600) {
                 continue;
             }
             $name = $file->getFilename();
+            if ($file->isDir() && preg_match('/\A\.(?:weekly|monthly)-cells-[a-f0-9]{32}\z/D', $name)) {
+                $this->removeStaleCellCache($file->getPathname(), $deadline);
+                continue;
+            }
+            if (! $file->isFile()) {
+                continue;
+            }
             if (preg_match('/\A(?:rows-|xlsx-|monthly-)[a-f0-9]{32}\.tmp\z/D', $name)
                 || preg_match('/\A(?:monthly-summary-[a-f0-9]{32}\.xlsx\.tmp|monthly-summary-batch-[a-f0-9]{32}\.zip\.tmp)\z/D', $name)
                 || preg_match('/\A(?:batch|monthly-batch)-[a-f0-9]{32}\.zip\.tmp\z/D', $name)) {
@@ -101,6 +108,29 @@ final class CleanupExports implements ShouldQueue
             }
         }
         $this->removeUnreferenced($candidates);
+    }
+
+    private function removeStaleCellCache(string $directory, int $deadline): void
+    {
+        // Only private, generated cache directories. Never recurse or follow links.
+        $paths = [];
+        foreach (new DirectoryIterator($directory) as $entry) {
+            if ($entry->isDot()) {
+                continue;
+            }
+            if (hrtime(true) >= $deadline || $entry->isLink() || ! $entry->isFile()
+                || $entry->getMTime() > time() - 3600) {
+                return;
+            }
+            $paths[] = $entry->getPathname();
+        }
+        foreach ($paths as $path) {
+            if (hrtime(true) >= $deadline) {
+                return;
+            }
+            @unlink($path);
+        }
+        @rmdir($directory);
     }
 
     private function removeUnreferenced(array $candidates): void

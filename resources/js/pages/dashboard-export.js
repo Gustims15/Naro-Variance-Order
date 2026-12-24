@@ -1,5 +1,5 @@
 import { createExportMultiPicker } from '../components/export-multi-picker';
-import { firstOccurrenceType, weeklyProductMode, weeklyScopePayload } from '../components/export-report-policy';
+import { firstOccurrenceType, weeklyProductMode, weeklyScopePayload, requiresCvOptions } from '../components/export-report-policy';
 import { summaryRangeOptions } from '../components/monthly-summary-range';
 import { downloadStatus } from '../components/export-download-status';
 import { createExportOptionsCache, exportOptionsUrl, exportPeriodReady, canResetExportState } from '../components/export-options-cache';
@@ -41,7 +41,7 @@ export function initDashboardExport(page, getExportContext) {
     const get = id => form.querySelector(`#${id}`);
     const modal = form.closest('dialog');
     const closeButtons = modal.querySelectorAll('[data-close-modal]');
-    const carmaker = createExportMultiPicker(get('exportCarMakerPicker'), () => { scopeChanged().then(() => schedulePreload()); });
+    const carmaker = createExportMultiPicker(get('exportCarMakerPicker'), () => { scopeChanged(); });
     const model = get('exportModelType');
     const start = get('exportStartDate');
     const end = get('exportEndDate');
@@ -50,10 +50,17 @@ export function initDashboardExport(page, getExportContext) {
     const summaryStart = get('exportSummaryStart');
     const summaryEnd = get('exportSummaryEnd');
     let summaryPeriods = [];
-    const cv = createExportMultiPicker(get('exportCvPicker'), () => {}, { entity: 'CV', emptyMeansAll: false });
+    const cv = createExportMultiPicker(get('exportCvPicker'), () => busyState(), {
+        entity: 'CV', emptyMeansAll: false,
+        onOpen: () => {
+            if (reportPeriod() === 'monthly' && optionsReady && !cvOptionsReady) {
+                refreshCvOptions(true);
+            }
+        },
+    });
     const family = createExportMultiPicker(get('exportFamilyPicker'), () => {
         if (isMonthly() && !isSummary()) {
-            refreshCvOptions().catch(error => message(error.message));
+            prepareMonthlyCv().catch(error => message(error.message));
         } else {
             if (mode() === 'cv') refreshCvOptions().catch(error => message(error.message));
             if (mode() === 'products' && !pasted()) { cursors = [null]; products(); }
@@ -153,9 +160,6 @@ export function initDashboardExport(page, getExportContext) {
         return data;
     }
     const optionCache = createExportOptionsCache(json);
-    let preloading = false;
-    let preloadTimer = null;
-    let preloadEpoch = 0;
     const optionBase = new URL(form.dataset.optionsUrl, location.origin).href;
     function optionContext() {
         return { period: reportPeriod(), customers: carmakerIds(),
@@ -168,84 +172,6 @@ export function initDashboardExport(page, getExportContext) {
     }
     function options(kind, signal) {
         return optionCache.get(url(kind), signal);
-    }
-    // Only warm useful metadata for the current scope; never enumerate product
-    // rows or every filter combination. One background request at a time.
-    async function preloadOptions() {
-        if (preloading || busy || pending || downloadMonitor || document.hidden || batch || requestKey) return;
-        preloading = true;
-        const epoch = preloadEpoch;
-        const context = optionContext();
-        if (!initialized) {
-            const preferred = Number(getExportContext().carmaker.value);
-            context.customers = Number.isInteger(preferred) && preferred > 0 ? [preferred] : [];
-            context.models = [];
-        }
-        const canWarm = () => epoch === preloadEpoch && !busy && !pending && !downloadMonitor && !document.hidden;
-        const load = async (kind, ctx) => {
-            if (!canWarm()) throw new DOMException('Preload paused', 'AbortError');
-            // Do not run expensive CV lookups speculatively. The real picker
-            // still requests its exact scope when needed; this is not cached.
-            if (kind === 'cvs') return { data: [] };
-            return optionCache.get(exportOptionsUrl(optionBase, kind, ctx));
-        };
-        try {
-            const modes = [context.period, ...['weekly', 'monthly', 'monthly_summary'].filter(value => value !== context.period)];
-            const scopes = [];
-            // Prioritize immediately visible tabs, before any deeper period choices.
-            for (const period of modes) {
-                const ctx = { ...context, period, families: [] };
-                const makers = await load('carmakers', ctx);
-                ctx.customers = ctx.customers.filter(id => makers.data.some(item => String(item.id) === String(id)));
-                const models = await load('models', ctx);
-                ctx.models = period === 'weekly' ? [] : ctx.models.filter(id => models.data.some(item => String(item.id) === String(id)));
-                let periods = null;
-                if (period === 'monthly') periods = await load('years', ctx);
-                if (period === 'monthly_summary') periods = await load('periods', ctx);
-                scopes.push({ ctx, periods });
-            }
-            for (const { ctx, periods } of scopes) {
-                if (ctx.period === 'weekly') {
-                    await load('families', ctx);
-                    if (mode() === 'cv') await load('cvs', ctx);
-                } else if (ctx.period === 'monthly') {
-                    if (!exportPeriodReady(ctx)) {
-                        await load('months', ctx);
-                        await load('families', ctx);
-                        await load('cvs', ctx);
-                        continue;
-                    }
-                    const ids = periods.data.map(item => String(item.id)).sort((a, b) => Number(b) - Number(a));
-                    const preferred = ids.includes(String(ctx.year)) ? String(ctx.year) : ids[0];
-                    if (!preferred) continue;
-                    // Preserve the existing year-dependent model scope; do not guess a
-                    // user's year selection or auto-select a previously empty period.
-                    const yearContext = { ...ctx, year: preferred };
-                    const months = await load('months', yearContext);
-                    const monthIds = months.data.map(item => String(item.id)).sort((a, b) => Number(b) - Number(a));
-                    const warmed = [...new Set([String(ctx.month || ''), ...monthIds.slice(0, 2)])].filter(id => monthIds.includes(id)).slice(0, 2);
-                    for (const value of warmed) {
-                        const monthContext = { ...yearContext, month: value };
-                        await load('families', monthContext);
-                        await load('cvs', monthContext);
-                    }
-                } else {
-                    const range = summaryRangeOptions(periods.data, ctx.summaryStart, ctx.summaryEnd);
-                    if (range.start && range.end) {
-                        const rangeContext = { ...ctx, summaryStart: range.start, summaryEnd: range.end };
-                        await load('families', rangeContext);
-                    }
-                }
-            }
-        } catch { /* Optional preloading must never block the actual filter requests. */ }
-        finally {
-            preloading = false;
-            if (epoch !== preloadEpoch && modal.open && !busy && !pending && !downloadMonitor) schedulePreload();
-        }
-    }
-    function schedulePreload(delay = 1200) {
-    preloadEpoch++;
-    clearTimeout(preloadTimer);
     }
     function updateProductSelection() {
         get('exportSelectedProducts').textContent = `${selected.size} produk terpilih`;
@@ -284,24 +210,26 @@ export function initDashboardExport(page, getExportContext) {
         get('exportInputs').disabled = locked || Boolean(downloadMonitor);
         if (locked) { carmaker.close(); cv.close(); family.close(); }
         const periodReady = exportPeriodReady(optionContext());
-        const needsCvOptions = reportPeriod() === 'monthly' || mode() === 'cv';
+        const needsCvOptions = requiresCvOptions(reportPeriod(), mode(), cv.ids().length);
         submit.disabled = locked || Boolean(downloadMonitor) || !optionsReady || !periodReady
             || (needsCvOptions && !cvOptionsReady);
         form.setAttribute('aria-busy', String(locked));
     }
-    async function refreshCvOptions() {
+    async function refreshCvOptions(keepOpen = false) {
         if (reportPeriod() !== 'monthly' && mode() !== 'cv') return false;
         cvController?.abort();
         cvController = new AbortController();
         const controller = cvController;
         cvOptionsReady = false;
-        cv.setDisabled(true);
+        if (!keepOpen) cv.setDisabled(true);
+        get('exportCvEmpty').textContent = 'Memuat daftar CV...';
+        if (keepOpen) cv.setStatus('Memuat daftar CV...');
         busyState();
         try {
             const data = await options('cvs', controller.signal);
             if (controller.signal.aborted || controller !== cvController) return false;
             cv.setOptions(data.data);
-            cv.setDisabled(data.data.length === 0);
+            cv.setDisabled(data.data.length === 0 && reportPeriod() !== 'monthly');
             get('exportCvEmpty').textContent = data.data.length
                 ? 'CV mengikuti data masing-masing snapshot.'
                 : 'Tidak ada CV sesuai filter.';
@@ -311,13 +239,26 @@ export function initDashboardExport(page, getExportContext) {
             return true;
         } catch (error) {
             if (error.name === 'AbortError' || controller.signal.aborted || controller !== cvController) return false;
-            cv.setDisabled(true);
+            cv.setDisabled(reportPeriod() !== 'monthly' || cv.ids().length > 0);
             cvOptionsReady = false;
+            cv.setStatus('Gagal memuat CV. Buka kembali daftar untuk mencoba lagi.');
             get('exportCvEmpty').textContent = 'Daftar CV gagal dimuat. Pilih ulang filter atau coba kembali.';
             message(error.message);
             busyState();
             return false;
         }
+    }
+    async function prepareMonthlyCv() {
+        cvController?.abort();
+        cvOptionsReady = false;
+        // A selected CV must still be validated in the new scope. Otherwise
+        // the optional list is fetched only when the user actually opens it.
+        if (cv.ids().length) return refreshCvOptions();
+        cv.setOptions([]);
+        cv.setDisabled(false);
+        get('exportCvEmpty').textContent = 'Buka pilihan untuk memuat daftar CV.';
+        busyState();
+        return true;
     }
     async function refreshCarMakers(preferred) {
         carmakerController?.abort();
@@ -358,7 +299,7 @@ export function initDashboardExport(page, getExportContext) {
             if (controller.signal.aborted || controller !== scopeController) return false;
             family.setOptions(data.data);
             family.setDisabled(data.data.length === 0);
-            if (!isSummary() && (!await refreshCvOptions() || controller !== scopeController)) return false;
+            if (!isSummary() && (!await prepareMonthlyCv() || controller !== scopeController)) return false;
             return true;
         } catch (error) {
             if (error.name === 'AbortError') return false;
@@ -640,7 +581,6 @@ export function initDashboardExport(page, getExportContext) {
         }
     }
     opener.addEventListener('click', async () => {
-        schedulePreload(250);
         if (pending) showProgress({ status: 'PROCESSING', progress_phase: 'restoring' });
         busyState();
         if (!initialized || (!pending && !busy && !downloadMonitor && (!optionsReady || Date.now() - optionsValidatedAt >= 120000))) {
@@ -663,12 +603,11 @@ export function initDashboardExport(page, getExportContext) {
         }
         // Dashboard attaches this handler before the shared modal opener.
         if (batch) queueMicrotask(poll);
-        schedulePreload();
     });
-    model.addEventListener('change', () => { scopeChanged(false).then(() => schedulePreload()); });
+    model.addEventListener('change', () => { scopeChanged(false); });
     [start, end].forEach(input => input.addEventListener('change', () => {
         // Existing manually selected Product Nos remain selected across period edits.
-        scopeChanged(true, true).then(() => schedulePreload());
+        scopeChanged(true, true);
     }));
     year.addEventListener('change', () => {
         if (!initialized || !isMonthly() || isSummary()) return;
@@ -717,7 +656,7 @@ export function initDashboardExport(page, getExportContext) {
                 carmakerController?.abort(); scopeController?.abort(); productController?.abort(); cvController?.abort();
                 const preferred = initialized ? undefined : getExportContext().carmaker.value;
                 refreshCarMakers(preferred).then(loaded => {
-                    if (loaded) { initialized = true; scopeChanged(); schedulePreload(); }
+                    if (loaded) { initialized = true; scopeChanged(); }
                 });
             }
         }
@@ -765,7 +704,6 @@ export function initDashboardExport(page, getExportContext) {
         message(detail);
         busyState();
         if (success && !modal.open) resetFinishedExport();
-        schedulePreload();
     }
     async function checkDownload(monitor) {
         if (downloadMonitor !== monitor) return;
@@ -864,6 +802,8 @@ export function initDashboardExport(page, getExportContext) {
         if (mode() !== null) {
             Object.assign(payload, weeklyScopePayload(selectedReport(), mode(), pasted() ? codes : [...selected], cv.ids()));
         }
+        // Optional CV lookup must not update the export message during submission.
+        if (reportPeriod() === 'monthly' && !cv.ids().length) cvController?.abort();
         retryBatch = null; retryDownload.hidden = true;
         requestKey = crypto.randomUUID();
         payload.submission_key = requestKey; persist();
@@ -888,16 +828,11 @@ export function initDashboardExport(page, getExportContext) {
         busyState();
     });
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) { poll(); if (modal.open && !pending) schedulePreload(); }
+        if (!document.hidden) poll();
     });
     window.addEventListener('pageshow', event => {
         if (!event.persisted) return;
         optionCache.clear();
         optionsValidatedAt = 0;
-        if (modal.open && !pending) schedulePreload();
     });
-    // Warm on intent, not on every dashboard visit. Clicking/keyboard activation
-    // also schedules a warm-up; no extra network load for non-export users.
-    opener.addEventListener('pointerenter', () => schedulePreload(250), { once: true });
-    opener.addEventListener('focus', () => schedulePreload(250), { once: true });
 }

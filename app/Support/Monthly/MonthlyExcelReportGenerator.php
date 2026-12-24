@@ -55,12 +55,6 @@ final class MonthlyExcelReportGenerator
         $data = $this->provider->aggregate($actor, $filters);
         $detailCount = count($data['monthly_order_details']);
         $unknownCount = count($data['data_validation']['unassigned_order_details'] ?? []);
-        // These aggregate outputs remain available to other provider consumers,
-        // but this renderer already uses monthly_summary and monthly_variance_analysis.
-        unset($data['top_order_changes'], $data['monthly_breakdown']);
-        $data['data_validation'] = [
-            'unassigned_order_details' => $data['data_validation']['unassigned_order_details'] ?? [],
-        ];
         gc_collect_cycles();
         gc_mem_caches();
         $this->logMemory('aggregate', $detailCount, $unknownCount, $aggregateStarted);

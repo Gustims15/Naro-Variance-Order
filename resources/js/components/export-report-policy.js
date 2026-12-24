@@ -14,3 +14,8 @@ export function weeklyScopePayload(report, selectedMode, productNos, cvIds) {
     if (mode === 'cv') return { mode, cv_ids: cvIds };
     return { mode };
 }
+
+// Weekly CV selection is mandatory; Monthly CV is optional until selected.
+export function requiresCvOptions(period, mode, selectedCount) {
+    return period === 'monthly' ? selectedCount > 0 : period === 'weekly' && mode === 'cv';
+}

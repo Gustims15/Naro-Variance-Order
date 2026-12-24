@@ -14,7 +14,7 @@ export function createPickerSelection() {
     };
 }
 /** Empty ID selection retains the export API's existing "all carmakers" contract. */
-export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', emptyMeansAll = true, valueType = 'number' } = {}) {
+export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', emptyMeansAll = true, valueType = 'number', onOpen = null } = {}) {
     const trigger = root.querySelector('button');
     const caption = root.querySelector('[data-picker-caption]');
     const panel = root.querySelector('.export-picker-panel');
@@ -59,6 +59,7 @@ export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', e
         search.value = '';
         filter();
         search.focus({ preventScroll: true });
+        onOpen?.();
     }
     trigger.addEventListener('click', () => { if (panel.hidden) open(); else close(); });
     trigger.addEventListener('keydown', event => {
@@ -92,6 +93,7 @@ export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', e
 
     return {
         ids: selected.ids, close, open,
+        setStatus(message) { status.textContent = message; },
         setDisabled(disabled) { trigger.disabled = disabled; if (disabled) close(); },
         setOptions(items, preferred) {
             options = [...new Map(items.map(item => {

@@ -93,6 +93,8 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
     /** @var array<string, int> */
     private array $offsets = [];
 
+    private readonly ?CompactCellOffsetIndex $compactIndex;
+
     // Bound the buffer including an allowance for PHP array/key overhead.
     private const int ENTRY_OVERHEAD = 128;
 
@@ -128,9 +130,11 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
     public function __construct(
         private readonly string $path,
         private readonly int $bufferLimit = 32 * 1024 * 1024,
+        bool $compactOffsets = false,
     )
     {
         $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
+        $this->compactIndex = $compactOffsets && PHP_INT_SIZE === 8 ? new CompactCellOffsetIndex : null;
         $this->handle = fopen($path, 'x+b');
         if ($this->handle === false) {
             throw new RuntimeException('Could not create private Monthly cell cache file.');
@@ -160,11 +164,11 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
             return $this->decode($serialized);
         }
-        if (! array_key_exists($key, $this->offsets)) {
+        $offset = $this->offset($key);
+        if ($offset === null) {
             return $default;
         }
 
-        $offset = $this->offsets[$key];
         if (isset($this->sharedRecords[$offset])) {
             // Return an independent cell, never the shared template itself.
             $serialized = $this->sharedRecords[$offset];
@@ -317,8 +321,8 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
             return true;
         }
 
-        if (! isset($this->buffer[$key]) && isset($this->offsets[$key])
-            && $this->lastDiskKey === $key && $this->lastDiskSerialized === $serialized) {
+        if (! isset($this->buffer[$key]) && $this->lastDiskKey === $key
+            && $this->lastDiskSerialized === $serialized && $this->offset($key) !== null) {
             $this->unchangedWrites++;
 
             return true;
@@ -334,7 +338,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         // Only the newest representation is valid. If it fits in RAM, defer disk IO
         // until it is evicted. A missing offset denotes a dirty buffered entry.
         if ($this->remember($key, $serialized)) {
-            unset($this->offsets[$key]);
+            $this->forgetOffset($key);
         } else {
             $this->append($key, $serialized);
             $this->removeBuffered($key);
@@ -377,7 +381,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
     private function evict(string $key): void
     {
         // Clean entries already have a valid disk copy. Dirty ones must be stored first.
-        if (! isset($this->offsets[$key])) {
+        if ($this->offset($key) === null) {
             $this->append($key, $this->buffer[$key]);
         }
         $this->removeBuffered($key);
@@ -431,6 +435,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
     public function statistics(): array
     {
         return [
+            'offset_index' => $this->compactIndex?->statistics() ?? ['mode' => 'array', 'entries' => count($this->offsets)],
             'buffer_entries' => count($this->buffer),
             'buffer_estimated_bytes' => $this->bufferBytes,
             'memory_reads' => $this->memoryReads,
@@ -492,7 +497,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         }
 
         $this->forgetLastDiskRead($key);
-        $this->offsets[$key] = $offset;
+        $this->setOffset($key, $offset);
         $this->deduplicatedWrites++;
 
         return true;
@@ -541,7 +546,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         $this->fileBytes += strlen($record);
         $this->pendingWrites = true;
         $this->forgetLastDiskRead($key);
-        $this->offsets[$key] = $offset;
+        $this->setOffset($key, $offset);
         $this->diskWrites++;
         $this->rememberCandidate($serialized, $offset);
     }
@@ -550,7 +555,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
     {
         $this->forgetLastDiskRead($key);
         $this->removeBuffered($key);
-        unset($this->offsets[$key]);
+        $this->forgetOffset($key);
 
         return true;
     }
@@ -560,6 +565,7 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         $this->buffer = [];
         $this->bufferBytes = 0;
         $this->offsets = [];
+        $this->compactIndex?->clear();
         $this->pages = [];
         $this->clearInterning();
         $this->lastDiskKey = null;
@@ -613,7 +619,32 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     public function has(string $key): bool
     {
-        return isset($this->buffer[$key]) || array_key_exists($key, $this->offsets);
+        return isset($this->buffer[$key]) || $this->offset($key) !== null;
+    }
+
+    private function offset(string $key): ?int
+    {
+        return $this->compactIndex === null
+            ? ($this->offsets[$key] ?? null)
+            : $this->compactIndex->get($key);
+    }
+
+    private function setOffset(string $key, int $offset): void
+    {
+        if ($this->compactIndex === null) {
+            $this->offsets[$key] = $offset;
+        } else {
+            $this->compactIndex->set($key, $offset);
+        }
+    }
+
+    private function forgetOffset(string $key): void
+    {
+        if ($this->compactIndex === null) {
+            unset($this->offsets[$key]);
+        } else {
+            $this->compactIndex->delete($key);
+        }
     }
 
     private function seekReader(int $offset): void

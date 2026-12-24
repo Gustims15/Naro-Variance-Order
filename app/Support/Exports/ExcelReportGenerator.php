@@ -28,7 +28,7 @@ final class ExcelReportGenerator
 
     private const string NUMBER_FORMAT = '#,##0.####';
 
-   private const int LARGE_WORKBOOK_CELLS = 1_200_000;
+    private const int LARGE_WORKBOOK_CELLS = 200_000;
 
     private static bool $building = false;
 
@@ -64,19 +64,8 @@ final class ExcelReportGenerator
             throw new LogicException('Select one supported report and generate one carmaker workbook at a time.');
         }
         self::$building = true;
-        $targetMemoryLimit = 768 * 1024 * 1024;
         $originalMemoryLimit = (string) ini_get('memory_limit');
-        $currentMemoryLimit = ini_parse_quantity($originalMemoryLimit);
-
-        if ($currentMemoryLimit !== -1 && $currentMemoryLimit < $targetMemoryLimit) {
-            if (ini_set('memory_limit', '768M') === false) {
-                self::$building = false;
-                throw new ExportRejected(
-                    'Export membutuhkan batas memori worker minimal 768 MB.'
-                );
-            }
-        }
-        $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
+        $this->memoryLimit = ini_parse_quantity($originalMemoryLimit);
         $started = hrtime(true);
         $diagnostics = new ExportPerformanceDiagnostics;
         $this->stylingNanoseconds = 0;
@@ -88,10 +77,9 @@ final class ExcelReportGenerator
         $spoolPath = $temporary = null;
         $book = $writer = null;
         $cellCache = $previousCellCache = null;
-        $cellCachePath = null;
+        $cellCacheDirectory = null;
         $cacheStats = null;
         $estimatedCells = 0;
-        $gcDeferred = false;
         $spoolBytes = null;
         try {
             $directory = storage_path('app/private/exports');
@@ -120,16 +108,18 @@ final class ExcelReportGenerator
                 throw new RuntimeException('Could not rewind export spool.');
             }
             // ETD PORT adds a header, not a populated data column. Keep the
-            // established workload estimate for the memory/cache/GC policy.
+            // established workload estimate for the memory/cache policy.
             foreach ($models as $model) {
                 $estimatedCells += $model['rows'] * max(8, 7 + count($model['columns']));
             }
-            if ($estimatedCells >= self::LARGE_WORKBOOK_CELLS) {
+            if (self::useCellCache($estimatedCells, $this->availableMemory())) {
                 // Use the same bounded, exact-byte cache proven on Monthly.
-                // The existing orphan cleanup recognizes rows-*.tmp files.
-                $cellCachePath = $directory.DIRECTORY_SEPARATOR.'rows-'.bin2hex(random_bytes(16)).'.tmp';
+                $cellCacheDirectory = $directory.DIRECTORY_SEPARATOR.'.weekly-cells-'.bin2hex(random_bytes(16));
+                if (! mkdir($cellCacheDirectory, 0700) && ! is_dir($cellCacheDirectory)) {
+                    throw new RuntimeException('Could not create private Weekly cell cache directory.');
+                }
                 $previousCellCache = Settings::getCache();
-                $cellCache = new MonthlySpreadsheetCellCache($cellCachePath);
+                $cellCache = new MonthlySpreadsheetCellCache($cellCacheDirectory.DIRECTORY_SEPARATOR.'cells.cache', compactOffsets: true);
                 Settings::setCache($cellCache);
             }
             $book = new Spreadsheet;
@@ -143,16 +133,6 @@ final class ExcelReportGenerator
             $phase = 'cell_writing_styling';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
-            if (
-                    $cellCache === null
-                    && $estimatedCells >= 500_000
-                    && $estimatedCells <= 1_050_000
-                    && memory_get_usage(true) <= 64 * 1024 * 1024
-                    && gc_enabled()
-                ) {
-                    gc_disable();
-                    $gcDeferred = true;
-                }
             if ($firstOnly && $models === []) {
                 $sheet = $book->createSheet();
                 $sheet->setTitle($title);
@@ -169,11 +149,21 @@ final class ExcelReportGenerator
             }
             $diagnostics->phase('writer_setup');
             $book->setActiveSheetIndex(0);
+            // Model metadata and the private spool are no longer needed by the writer.
+            unset($models, $model);
+            $this->styleIndexes = $this->excelDates = [];
+            fclose($spool);
+            $spool = null;
+            gc_collect_cycles();
+            gc_mem_caches();
             $cellCache?->beginSequentialSave();
             $this->memoryGuard();
             $temporary = $this->temporaryPath($directory, 'xlsx-');
             $writer = new Xlsx($book);
             $writer->setPreCalculateFormulas(false);
+            if ($cellCache !== null) {
+                $writer->setUseDiskCaching(true, $cellCacheDirectory);
+            }
             $phase = 'save_xlsx';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
@@ -198,10 +188,6 @@ final class ExcelReportGenerator
 
             return ['FilePath' => 'exports/'.$name, 'FileName' => $name, 'FileSize' => $size, 'ReportType' => $requestedType];
         } finally {
-            if ($gcDeferred) {
-                gc_enable();
-            }
-
             $diagnostics->phase('cleanup');
             self::$building = false;
             $cacheStats = $cellCache?->statistics();
@@ -214,7 +200,6 @@ final class ExcelReportGenerator
                     Log::warning('Weekly export cell cache cleanup deferred.');
                 }
                 unset($cellCache);
-                $cellCachePath = null; // orphan cleanup handles any remaining file
             }
             unset($models, $model);
             $this->styleIndexes = $this->excelDates = [];
@@ -223,19 +208,15 @@ final class ExcelReportGenerator
             if (is_resource($spool)) {
                 fclose($spool);
             }
-            foreach ([$spoolPath, $temporary, $cellCachePath] as $path) {
+            if ($cellCacheDirectory !== null && is_dir($cellCacheDirectory) && ! @rmdir($cellCacheDirectory)) {
+                Log::warning('Weekly export cell cache directory cleanup deferred.');
+            }
+            foreach ([$spoolPath, $temporary] as $path) {
                 if (is_string($path) && is_file($path)) {
                     unlink($path);
                 }
             }
             $runtime = $diagnostics->finish();
-            // Never lower PHP below the current allocated memory. A worker
-            // retaining that much memory will be recycled by Laravel anyway.
-            $originalBytes = ini_parse_quantity($originalMemoryLimit);
-            if ((string) ini_get('memory_limit') !== $originalMemoryLimit
-                && ($originalBytes < 0 || memory_get_usage(true) + 16 * 1024 * 1024 < $originalBytes)) {
-                ini_set('memory_limit', $originalMemoryLimit);
-            }
             Log::info('Export workbook timing.', [
                 'request_id' => $requestId, 'completed' => $completed,
                 'last_phase' => $phase,
@@ -789,6 +770,15 @@ final class ExcelReportGenerator
         fclose($handle);
 
         return $path;
+    }
+
+    private static function useCellCache(int $estimatedCells, int $availableBytes): bool
+    {
+        // Conservative estimation, not a memory guarantee. Keep room for the
+        // coordinate index, styles and XLSX writer; never raise the worker limit.
+        $budgetCells = intdiv(max(0, $availableBytes - 96 * 1024 * 1024), 1024);
+
+        return $estimatedCells >= self::LARGE_WORKBOOK_CELLS || $estimatedCells > $budgetCells;
     }
 
     private function availableMemory(): int

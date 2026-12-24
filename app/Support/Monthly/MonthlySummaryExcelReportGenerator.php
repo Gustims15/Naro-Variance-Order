@@ -88,7 +88,6 @@ final class MonthlySummaryExcelReportGenerator
         }
     }
 
-    /** Public for renderer regression tests; the source is an already aggregated contract. */
     public function writeWorkbook(Spreadsheet $book, array $data): void
     {
         $months = $data['months'];

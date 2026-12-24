@@ -409,7 +409,7 @@ final class MonthlyReportDataProvider
         $coverage = $this->coverage($snapshotMonths, $snapshots, $unassignedPeriods);
         $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation, dashboardOnly: ! $includeExportMetadata);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
-        $periodComparisonStatuses = $this->detailStatusCounts($details);
+        $periodComparisonStatuses = $includeExportMetadata ? [] : $this->detailStatusCounts($details);
         // Aggregation-only structures need not survive into workbook generation.
         unset($snapshotMonths, $products, $detailIndexes, $detailStrings);
         gc_collect_cycles();
@@ -422,16 +422,22 @@ final class MonthlyReportDataProvider
             'monthly_order_details' => $details,
             ...($dashboardScope !== null ? ['dashboard_period_dates' => $dashboardScope['dates']] : []),
             'monthly_variance_analysis' => $variance['products'],
-            'top_order_changes' => $variance['top'],
-            'monthly_breakdown' => $variance['breakdown'],
+            ...(! $includeExportMetadata ? [
+                'top_order_changes' => $variance['top'],
+                'monthly_breakdown' => $variance['breakdown'],
+            ] : []),
             ...($includeExportMetadata ? ['product_import_order' => $productImportOrder] : []),
             'data_validation' => [
-                'coverage' => $coverage,
-                'unassigned_metadata' => $this->unassignedContract($unassignedPeriods, $snapshots),
+                ...(! $includeExportMetadata ? [
+                    'coverage' => $coverage,
+                    'unassigned_metadata' => $this->unassignedContract($unassignedPeriods, $snapshots),
+                ] : []),
                 'unassigned_order_details' => $unassignedDetails,
-                'strict_cv' => $cvValidation,
-                'products_without_comparator' => $variance['without_comparator'],
-                'period_comparison_statuses' => $periodComparisonStatuses,
+                ...(! $includeExportMetadata ? [
+                    'strict_cv' => $cvValidation,
+                    'products_without_comparator' => $variance['without_comparator'],
+                    'period_comparison_statuses' => $periodComparisonStatuses,
+                ] : []),
             ],
         ];
     }
@@ -904,29 +910,39 @@ final class MonthlyReportDataProvider
                     $change['variance_qty'] = MonthlyDecimal::subtract($change['latest_qty'], $change['initial_qty']);
                     $change['percentage'] = MonthlyDecimal::percentage($change['variance_qty'], $change['initial_qty']);
                     $productChanges[$productKey] = $change;
-                    if (MonthlyDecimal::compare($change['variance_qty'], '0') > 0) {
-                        $top['increases'][] = $change;
-                    } elseif (MonthlyDecimal::compare($change['variance_qty'], '0') < 0) {
-                        $top['decreases'][] = $change;
+                    if ($dashboardOnly) {
+                        $sign = MonthlyDecimal::compare($change['variance_qty'], '0');
+                        if ($sign > 0) {
+                            $top['increases'][] = $change;
+                        } elseif ($sign < 0) {
+                            $top['decreases'][] = $change;
+                        }
                     }
                 } else {
                     $newProducts += (int) ($status === 'NEW_ORDER');
                     $missingProducts += (int) ($status === 'MISSING_ORDER');
-                    $withoutComparator[] = $change;
+                    if ($dashboardOnly) {
+                        $withoutComparator[] = $change;
+                    }
                 }
                 $varianceRows[] = $change;
             }
 
             if ($pairAvailable) {
                 $this->attachDetailVariance($baselineKey, $latestKey, $monthKey, $detailIndexes, $details);
-                $this->aggregateBreakdown($baselineKey, 'initial', $monthKey, $products, $snapshots, $breakdown);
-                $this->aggregateBreakdown($latestKey, 'latest', $monthKey, $products, $snapshots, $breakdown);
             }
-            foreach (array_keys($productsByMonth[$monthKey] ?? []) as $snapshotKey) {
-                if ($pairAvailable && in_array($snapshotKey, [$baselineKey, $latestKey], true)) {
-                    continue;
+            // The workbook uses summary, details and product variance only.
+            if ($dashboardOnly) {
+                if ($pairAvailable) {
+                    $this->aggregateBreakdown($baselineKey, 'initial', $monthKey, $products, $snapshots, $breakdown);
+                    $this->aggregateBreakdown($latestKey, 'latest', $monthKey, $products, $snapshots, $breakdown);
                 }
-                $this->aggregateBreakdown($snapshotKey, 'history', $monthKey, $products, $snapshots, $breakdown);
+                foreach (array_keys($productsByMonth[$monthKey] ?? []) as $snapshotKey) {
+                    if ($pairAvailable && in_array($snapshotKey, [$baselineKey, $latestKey], true)) {
+                        continue;
+                    }
+                    $this->aggregateBreakdown($snapshotKey, 'history', $monthKey, $products, $snapshots, $breakdown);
+                }
             }
 
             $allComparable = $pairAvailable && $productChanges !== []
@@ -973,7 +989,7 @@ final class MonthlyReportDataProvider
                 ),
             ];
 
-            if (! $pairAvailable) {
+            if ($dashboardOnly && ! $pairAvailable) {
                 $withoutComparator[] = [
                     'customer_id' => $carmakerId,
                     'model_type_id' => $modelId,

@@ -96,7 +96,7 @@ export function createExportOptionsCache(fetchJson, { ttl = 120000, limit = 64, 
         });
     }
     return {
-        get, peek,
+        get,
         clear() { generation++; entries.clear(); pending.clear(); },
     };
 }
