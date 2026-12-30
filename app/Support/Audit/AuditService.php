@@ -241,6 +241,6 @@ final class AuditService
 
     private function sqlTimestamp(AuditContext $context): string
     {
-        return $context->timestamp->format('Y-m-d\TH:i:s.v');
+        return $context->writeTimestamp()->format('Y-m-d\TH:i:s.v');
     }
 }

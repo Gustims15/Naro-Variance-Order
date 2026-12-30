@@ -2,7 +2,6 @@
 
 namespace App\Support\Monthly;
 
-/** Monthly export comparisons, based on pinned snapshot dates rather than available product rows. */
 final class MonthlyReportComparison
 {
     /** @return list<int|string> one newest-version key per distinct snapshot date */
@@ -28,10 +27,6 @@ final class MonthlyReportComparison
         return [$keys[$count - 2] ?? null, $keys[$count - 1] ?? null];
     }
 
-    /**
-     * Compare exactly the displayed, filtered monthly totals (valid_qty).
-     * Product-level comparability is intentionally not a prerequisite.
-     */
     public static function snapshotTotalComparison(array $totals): array
     {
         [$previousKey, $latestKey] = self::latestPair($totals);
@@ -53,7 +48,6 @@ final class MonthlyReportComparison
         ];
     }
 
-    /** The month-specific timeline: never derive this from a single product. */
     public static function timeline(array $sourceSnapshots, array $snapshots): array
     {
         $timeline = [];
@@ -73,7 +67,6 @@ final class MonthlyReportComparison
         return $ordered;
     }
 
-    /** Precompute comparison versions once per displayed month, not once per product. */
     public static function periodPairs(array $periods, array $timeline): array
     {
         $latestPair = self::latestPair($timeline);
@@ -81,6 +74,7 @@ final class MonthlyReportComparison
         foreach ($periods as $key => [$week, $sr, $etd]) {
             if ($week === null || $week < 1 || $sr === null) {
                 $pairs[$key] = [null, null];
+
                 continue;
             }
             $pairs[$key] = $latestPair;
@@ -98,7 +92,6 @@ final class MonthlyReportComparison
         return $pairs;
     }
 
-    /** Track only the relevant Qty for each period, and identity ambiguity per version. */
     public static function record(array &$state, string $key, array $detail, array $pairs, array $timeline): void
     {
         $version = (int) $detail[4];

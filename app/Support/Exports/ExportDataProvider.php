@@ -14,26 +14,30 @@ use LogicException;
 final class ExportDataProvider
 {
     private int $queryNanoseconds = 0;
+
+    private int $resultReadyNanoseconds = 0;
+
+    public function resultReadyNanoseconds(): int
+    {
+        return $this->resultReadyNanoseconds;
+    }
+
     private array $outputSnapshots = [];
 
-    /** The pinned output range, including snapshots with no matching product rows. */
     public function outputSnapshots(): array
     {
         return $this->outputSnapshots;
     }
-
 
     public function queryNanoseconds(): int
     {
         return $this->queryNanoseconds;
     }
 
-    /**
-     * @return Generator<int, list<object>>
-     */
-    public function batches(User $actor, int $requestId, int $batchSize = 500, bool $reportOnly = false): Generator
+    public function batches(User $actor, int $requestId, int $batchSize = 500, bool $reportOnly = false, bool $asArrays = false): Generator
     {
         $this->queryNanoseconds = 0;
+        $this->resultReadyNanoseconds = 0;
         $this->outputSnapshots = [];
         if ($batchSize < 1 || $batchSize > 2000) {
             throw new LogicException('Export batch size must be between 1 and 2000.');
@@ -80,32 +84,32 @@ final class ExportDataProvider
             }
             $bindings[] = json_encode($manifest['FirstHistory'], JSON_THROW_ON_ERROR);
         }
-        foreach ($this->materializedBatches($bindings, $batchSize, $reportOnly, $workbookStart, $type) as $rows) {
-            foreach ($rows as $row) {
-                $row->CarMakerId = (int) $request->CarMakerId;
-                $row->CarMakerName = $manifest['CustomerName'];
-                if ($reportOnly) {
-                    $row->ReportStartDate = $filter->values['start_date'];
-                }
-            }
-            yield $rows;
+        $context = ['CarMakerId' => (int) $request->CarMakerId, 'CarMakerName' => $manifest['CustomerName']];
+        if ($reportOnly) {
+            $context['ReportStartDate'] = $workbookStart;
         }
+        yield from $this->materializedBatches($bindings, $batchSize, $reportOnly, $workbookStart, $type, $context, $asArrays);
     }
 
-    private function materializedBatches(array $bindings, int $batchSize, bool $reportOnly = false, ?string $workbookStart = null, string $type = ''): Generator
+    private function materializedBatches(array $bindings, int $batchSize, bool $reportOnly = false, ?string $workbookStart = null, string $type = '', array $context = [], bool $asArrays = false): Generator
     {
         $queryStarted = hrtime(true);
 
         $pdo = DB::connection()->getPdo();
         $statement = null;
+        $reader = null;
+        $weekly = $reportOnly && $workbookStart !== null && in_array($type, ['ORDER', 'ORDER_VARIANCE', ...FirstOccurrence::TYPES], true);
         try {
-            $sql = $this->sql($reportOnly);
             if ($reportOnly && $workbookStart !== null) {
-                $sql = $this->workbookSql();
+                $sql = $weekly
+                    ? $this->weeklySql()
+                    : $this->workbookSql();
                 $bindings[] = $workbookStart;
+            } else {
+                $sql = $this->sql($reportOnly);
             }
             if (in_array($type, FirstOccurrence::TYPES, true)) {
-                $sql = FirstOccurrence::restrict($sql, $type);
+                $sql = $this->firstOccurrenceSql($sql, $type, $weekly);
             }
             $statement = $pdo->prepare($sql);
             foreach ($bindings as $index => $value) {
@@ -117,9 +121,18 @@ final class ExportDataProvider
                     throw new LogicException('Export materialization returned no result set.');
                 }
             }
+            if ($weekly) {
+                $reader = new WeeklyRowReader;
+                $reader->load($statement);
+            }
+            $this->resultReadyNanoseconds = hrtime(true) - $queryStarted;
             $rows = [];
-            while (($row = $statement->fetch(\PDO::FETCH_OBJ)) !== false) {
-                $rows[] = $row;
+            while (($row = $weekly ? $statement->fetchColumn(0) : $statement->fetch(\PDO::FETCH_ASSOC)) !== false) {
+                $data = ($weekly ? $reader->expand($row) : $row) + $context;
+                if ($weekly && $asArrays) {
+                    $data['_weeklyKey'] = $reader->key();
+                }
+                $rows[] = $asArrays ? $data : (object) $data;
                 if (count($rows) === $batchSize) {
                     $this->queryNanoseconds += hrtime(true) - $queryStarted;
                     $queryStarted = null;
@@ -142,11 +155,12 @@ final class ExportDataProvider
                 $this->queryNanoseconds += hrtime(true) - $queryStarted;
             }
             $cleanupStarted = hrtime(true);
+            $reader?->close();
             try {
                 $statement?->closeCursor();
             } finally {
                 try {
-                    $pdo->exec('DROP TABLE IF EXISTS #FirstCandidates, #FirstHistory, #FirstSeen, #FirstActivity, #FirstEvents, #ExportEntries, #ExportEntryKeys, #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
+                    $pdo->exec('DROP TABLE IF EXISTS #WeeklySources, #FirstCandidates, #FirstHistory, #FirstSeen, #FirstActivity, #FirstEvents, #ExportEntries, #ExportEntryKeys, #ExportResult, #ExportEventDetails, #ExportEventResults, #ExportProductKeys, #ExportActual, #ExportRows,
                     #ExportSelected, #ExportIdentities, #ExportFamilies, #ExportCvs, #ExportProducts, #ExportModels, #ExportManifest');
                 } finally {
                     $this->queryNanoseconds += hrtime(true) - $cleanupStarted;
@@ -415,26 +429,16 @@ final class ExportDataProvider
         return $this->optimizeReportSql($sql);
     }
 
-    /**
-     * Renderer-only projection. Keep the original SQL for other consumers
-     * and for an exact regression comparison against the candidate.
-     */
     private function workbookSql(): string
     {
         $sql = $this->sql(true);
 
-        // The renderer alone may suppress review comments for ordinary horizon
-        // expansion/rollover. Never modify the persisted VarianceResults.
         $selectedIndex = 'CREATE CLUSTERED INDEX IX_ExportSelected ON #ExportSelected(ProductId, ResultId);';
         if (substr_count($sql, $selectedIndex) !== 1) {
             throw new LogicException('Unexpected workbook review scope.');
         }
         $sql = str_replace($selectedIndex, $selectedIndex."\n".$this->periodOnlyReviewSql(), $sql);
 
-        // ExcelReportGenerator already skips non-null SR dates before the
-        // selected start, for all entry kinds. Filter after the LEFT JOIN,
-        // not inside its ON clause, to avoid inventing an empty entry.
-        // Keep ProductSortOrder computed over the original selected products.
         $joinEnd = 'AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId;';
         if (substr_count($sql, $joinEnd) !== 1) {
             throw new LogicException('Unexpected workbook entry join.');
@@ -442,9 +446,6 @@ final class ExportDataProvider
         $sql = str_replace($joinEnd, 'AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId
             WHERE e.SrIssueDate IS NULL OR e.SrIssueDate >= CONVERT(date, ?);', $sql);
 
-        // Retain every field used by the renderer, including Actual event
-        // identity and ETD (used to build columns for ORDER_VARIANCE).
-        // Do not remove event joins: their existing row multiplicity matters.
         $oldProjection = <<<'SQL'
 SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,
                 SourceCarName, CvCode, Family, SnapshotDate, Classification, ReviewReason,
@@ -469,12 +470,141 @@ SQL;
         return $sql;
     }
 
+    private function weeklySql(): string
+    {
+        $sql = $this->workbookSql();
+        $start = strpos($sql, 'SELECT entries.* INTO #ExportEntries');
+        $end = strpos($sql, 'SELECT dates.SnapshotDate AS SnapshotDateForRow');
+        $events = strpos($sql, 'SELECT result.Id, result.Classification, result.ReviewReason, result.VarianceRunId,');
+        if ($start === false || $end === false || $events === false || ! ($start < $end && $end < $events)) {
+            throw new LogicException('Unexpected Weekly workbook SQL layout.');
+        }
+
+        $entries = <<<'SQL'
+        SELECT CONVERT(int, ROW_NUMBER() OVER (ORDER BY (SELECT NULL))) AS WeeklyKey, s.*
+        INTO #WeeklySources
+        FROM #ExportSelected s;
+        ;WITH entries AS (
+            SELECT k.ProductId, k.ResultId, k.LatestProductId, k.PreviousProductId,
+                0 AS EntryKind, d.Id AS EntryId, p.SrIssueDate, p.SrNumber, p.EtdPort,
+                d.OriginalQty, d.OriginalCum, d.Id AS OrderDetailId
+            FROM #ExportEntryKeys k
+            JOIN dbo.SnapshotOrderDetails d ON d.SnapshotProductId = k.ProductId
+            JOIN dbo.SnapshotPeriods p ON p.Id = d.SnapshotPeriodId
+            WHERE k.LatestProductId IS NOT NULL
+            UNION ALL
+            SELECT k.ProductId, k.ResultId, k.LatestProductId, k.PreviousProductId,
+                1, vd.Id, vd.SrIssueDate, p.SrNumber, p.EtdPort, NULL, NULL, NULL
+            FROM #ExportEntryKeys k
+            JOIN dbo.VarianceDetails vd ON vd.VarianceResultId = k.ResultId AND vd.LatestOrderDetailId IS NULL
+            LEFT JOIN dbo.SnapshotOrderDetails old ON old.Id = vd.PreviousOrderDetailId
+            LEFT JOIN dbo.SnapshotPeriods p ON p.Id = old.SnapshotPeriodId
+            WHERE k.ProductId = COALESCE(k.LatestProductId, k.PreviousProductId)
+            UNION ALL
+            SELECT k.ProductId, k.ResultId, k.LatestProductId, k.PreviousProductId,
+                2, old.Id, p.SrIssueDate, p.SrNumber, p.EtdPort, NULL, NULL, NULL
+            FROM #ExportEntryKeys k
+            JOIN dbo.SnapshotOrderDetails old ON old.SnapshotProductId = k.ProductId
+            JOIN dbo.SnapshotPeriods p ON p.Id = old.SnapshotPeriodId
+            WHERE k.LatestProductId IS NULL
+                AND NOT EXISTS (SELECT 1 FROM dbo.VarianceDetails vd WHERE vd.VarianceResultId = k.ResultId)
+        )
+        SELECT s.WeeklyKey, s.CarModelId, s.ProductNo, s.SnapshotVersionId, s.ProductId,
+            pk.ProductSortOrder, s.SourceRowNumber, COALESCE(e.EntryKind, 0) EntryKind,
+            COALESCE(e.EntryId, 0) EntryId, e.OrderDetailId, s.SnapshotDate, e.SrNumber,
+            e.EtdPort, e.OriginalQty, e.OriginalCum, e.SrIssueDate
+        INTO #ExportRows
+        FROM #WeeklySources s
+        JOIN #ExportProductKeys pk ON pk.CarModelId = s.CarModelId AND pk.ProductNo = s.ProductNo
+        LEFT JOIN entries e ON e.ProductId = s.ProductId
+            AND e.ResultId IS NOT DISTINCT FROM s.ResultId
+            AND e.LatestProductId IS NOT DISTINCT FROM s.LatestProductId
+            AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId
+        WHERE e.SrIssueDate IS NULL OR e.SrIssueDate >= CONVERT(date, ?);
+        DROP TABLE #ExportEntryKeys;
+        CREATE NONCLUSTERED INDEX IX_ExportRows_Dates ON #ExportRows(SnapshotDate, SrIssueDate);
+        SQL;
+
+        $eventSql = <<<'SQL'
+        SELECT result.Id, result.VarianceRunId, worksheet.CarModelId, product.ProductNo
+        INTO #ExportEventResults
+        FROM dbo.VarianceResults result
+        JOIN #ExportManifest m ON m.VarianceRunId = result.VarianceRunId
+        JOIN dbo.SnapshotProducts product ON product.Id = COALESCE(result.LatestProductId, result.PreviousProductId)
+        JOIN dbo.SnapshotWorksheets worksheet ON worksheet.Id = product.SnapshotWorksheetId
+        WHERE EXISTS (SELECT 1 FROM #ExportProductKeys selected
+            WHERE selected.CarModelId = worksheet.CarModelId
+                AND selected.ProductNo = product.ProductNo COLLATE Latin1_General_100_BIN2_UTF8)
+            AND EXISTS (SELECT 1 FROM #ExportActual actual WHERE actual.VarianceRunId = result.VarianceRunId);
+        CREATE CLUSTERED INDEX IX_ExportEventResults ON #ExportEventResults(VarianceRunId, CarModelId, ProductNo);
+
+        SELECT detail.Id, detail.VarianceResultId, detail.SrIssueDate, period.EtdPort
+        INTO #ExportEventDetails
+        FROM dbo.VarianceDetails detail
+        LEFT JOIN dbo.SnapshotOrderDetails previous ON previous.Id = detail.PreviousOrderDetailId
+        LEFT JOIN dbo.SnapshotOrderDetails latest ON latest.Id = detail.LatestOrderDetailId
+        LEFT JOIN dbo.SnapshotPeriods period ON period.Id = COALESCE(latest.SnapshotPeriodId, previous.SnapshotPeriodId)
+        WHERE EXISTS (
+            SELECT 1 FROM #ExportEventResults result
+            JOIN #ExportActual actual ON actual.VarianceRunId = result.VarianceRunId
+                AND actual.SrIssueDateForRow = detail.SrIssueDate
+            WHERE result.Id = detail.VarianceResultId
+        );
+        CREATE CLUSTERED INDEX IX_ExportEventDetails ON #ExportEventDetails(VarianceResultId, SrIssueDate);
+
+        SELECT WeeklyKey, CarModelId, CarModelName, ProductNo, SnapshotVersionId, ProductId,
+            SourceCarName, CvCode, Family, SnapshotDate, Classification, ReviewReason, ActualUntilDate
+        FROM #WeeklySources ORDER BY WeeklyKey;
+
+        SELECT CONCAT(CONVERT(varchar(11), r.WeeklyKey), '|', CONVERT(varchar(11), r.EntryKind),
+                '|', CONVERT(varchar(20), r.OrderDetailId),
+                '|', CONVERT(char(10), r.EtdPort, 23), '|', CONVERT(varchar(40), r.OriginalQty),
+                '|', CONVERT(varchar(40), r.OriginalCum), '|', CONVERT(char(10), r.SrIssueDate, 23),
+                '|', CONVERT(varchar(20), eventDetail.Id), '|', CONVERT(char(10), eventDetail.EtdPort, 23),
+                '|', CASE WHEN r.SrNumber IS NULL THEN N'0' ELSE N'1' END,
+                CONVERT(nvarchar(100), r.SrNumber)) AS WeeklyDetail
+        FROM #ExportRows r
+        LEFT JOIN #ExportActual actual ON actual.SnapshotDateForRow = r.SnapshotDate
+            AND actual.SrIssueDateForRow = r.SrIssueDate
+        LEFT JOIN #ExportEventResults eventResult ON eventResult.VarianceRunId = actual.VarianceRunId
+            AND eventResult.CarModelId = r.CarModelId AND eventResult.ProductNo = r.ProductNo
+        LEFT JOIN #ExportEventDetails eventDetail ON eventDetail.VarianceResultId = eventResult.Id
+            AND eventDetail.SrIssueDate = r.SrIssueDate
+        ORDER BY r.CarModelId, r.ProductSortOrder, r.SnapshotDate, r.SnapshotVersionId,
+            r.SourceRowNumber, r.ProductId, r.EntryKind, r.EntryId OPTION (MAXDOP 1);
+        SQL;
+        $query = substr($sql, 0, $start).$entries."\n".substr($sql, $end, $events - $end).$eventSql;
+        if (substr_count($query, '?') !== 8) {
+            throw new LogicException('Unexpected Weekly SQL parameter count.');
+        }
+
+        return $query;
+    }
+
+    private function firstOccurrenceSql(string $sql, string $type, bool $workbook): string
+    {
+        $sql = FirstOccurrence::restrict($sql, $type);
+        if (! $workbook || $type !== 'NEW_PRODUCT') {
+            return $sql;
+        }
+        $anchor = 'AND e.PreviousProductId IS NOT DISTINCT FROM s.PreviousProductId';
+        if (substr_count($sql, $anchor) !== 1) {
+            throw new LogicException('Unexpected New Product report scope.');
+        }
+
+        $restriction = <<<'SQL'
+
+            AND (e.SrIssueDate IS NULL OR EXISTS (
+                SELECT 1 FROM #FirstSeen f
+                WHERE f.ProductNo = s.ProductNo AND e.SrIssueDate >= f.FirstSeen
+            ))
+            SQL;
+
+        return str_replace($anchor, $anchor.$restriction, $sql);
+    }
+
     private function periodOnlyReviewSql(): string
     {
-        // Aggregate only distinct selected review results before expanding to
-        // order rows. A missing period must contain valid Qty/Cum on its
-        // existing side, and the new snapshot must introduce a period.
-        // Keep removal-only, missing values, absent details and other reasons.
         $sql = <<<'SQL'
             ;WITH ReviewCandidates AS (
                 SELECT DISTINCT ResultId FROM #ExportSelected
@@ -508,18 +638,18 @@ SQL;
 
     private function optimizeReportSql(string $sql): string
     {
-        $start=strpos($sql,'SELECT s.*, productKey.ProductSortOrder, COALESCE(e.EntryKind, 0) EntryKind, COALESCE(e.EntryId, 0) EntryId,');
-        $end=strpos($sql,'CREATE NONCLUSTERED INDEX IX_ExportRows_Dates ON #ExportRows(SnapshotDate, SrIssueDate);');
-        if ($start===false || $end===false || $start>=$end || substr_count($sql,'?')!==7) {
+        $start = strpos($sql, 'SELECT s.*, productKey.ProductSortOrder, COALESCE(e.EntryKind, 0) EntryKind, COALESCE(e.EntryId, 0) EntryId,');
+        $end = strpos($sql, 'CREATE NONCLUSTERED INDEX IX_ExportRows_Dates ON #ExportRows(SnapshotDate, SrIssueDate);');
+        if ($start === false || $end === false || $start >= $end || substr_count($sql, '?') !== 7) {
             throw new LogicException('Unexpected report SQL shape.');
         }
-        $oldGroup=substr($sql,$start,$end-$start);
-        if (!str_contains($oldGroup,'OUTER APPLY (') || substr_count($oldGroup,'UNION ALL')!==2
-            || !str_contains($oldGroup,'e.PreviousQty,') || !str_contains($oldGroup,'e.OrderDetailId')) {
+        $oldGroup = substr($sql, $start, $end - $start);
+        if (! str_contains($oldGroup, 'OUTER APPLY (') || substr_count($oldGroup, 'UNION ALL') !== 2
+            || ! str_contains($oldGroup, 'e.PreviousQty,') || ! str_contains($oldGroup, 'e.OrderDetailId')) {
             throw new LogicException('Unexpected Order/Variance projection.');
         }
 
-        $newGroup=<<<'SQL'
+        $newGroup = <<<'SQL'
         SELECT DISTINCT ProductId, ResultId, LatestProductId, PreviousProductId
         INTO #ExportEntryKeys
         FROM #ExportSelected;
@@ -573,31 +703,31 @@ SQL;
         DROP TABLE #ExportEntries, #ExportEntryKeys;
 
         SQL;
-        $candidate=substr_replace($sql,$newGroup,$start,$end-$start);
-        if (substr_count($candidate,'?')!==7) {
+        $candidate = substr_replace($sql, $newGroup, $start, $end - $start);
+        if (substr_count($candidate, '?') !== 7) {
             throw new LogicException('Candidate changed the parameter count.');
         }
 
-        $start=strpos($candidate,'SELECT r.CarModelId, r.CarModelName, r.ProductNo, r.SnapshotVersionId, r.ProductId,');
-        $into=strpos($candidate,'INTO #ExportResult');
-        $option=strpos($candidate,'OPTION (MAXDOP 1);',$into===false?0:$into);
-        $final=strpos($candidate,'SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,');
-        if ($start===false||$into===false||$option===false||$final===false
-            || !($start<$into&&$into<$option&&$option<$final)
-            || !str_contains(substr($candidate,$option,$final-$option),'CREATE CLUSTERED INDEX IX_ExportResult')) {
+        $start = strpos($candidate, 'SELECT r.CarModelId, r.CarModelName, r.ProductNo, r.SnapshotVersionId, r.ProductId,');
+        $into = strpos($candidate, 'INTO #ExportResult');
+        $option = strpos($candidate, 'OPTION (MAXDOP 1);', $into === false ? 0 : $into);
+        $final = strpos($candidate, 'SELECT CarModelId, CarModelName, WorksheetName, ProductNo, SnapshotVersionId, ProductId, DuplicateOfProductId, EntryKind, OrderDetailId,');
+        if ($start === false || $into === false || $option === false || $final === false
+            || ! ($start < $into && $into < $option && $option < $final)
+            || ! str_contains(substr($candidate, $option, $final - $option), 'CREATE CLUSTERED INDEX IX_ExportResult')) {
             throw new LogicException('Unexpected final materialization SQL shape.');
         }
-        $tail=trim(substr($candidate,$final));
-        if (substr_count($tail,'FROM #ExportResult')!==1||!str_ends_with($tail,';')) {
+        $tail = trim(substr($candidate, $final));
+        if (substr_count($tail, 'FROM #ExportResult') !== 1 || ! str_ends_with($tail, ';')) {
             throw new LogicException('Unexpected final projection.');
         }
-        $tail=str_replace('FROM #ExportResult','FROM ExportResultRows',$tail);
-        $candidate=substr($candidate,0,$start)
+        $tail = str_replace('FROM #ExportResult', 'FROM ExportResultRows', $tail);
+        $candidate = substr($candidate, 0, $start)
             .";WITH ExportResultRows AS (\n"
-            .substr($candidate,$start,$into-$start)
-            .substr($candidate,$into+strlen('INTO #ExportResult'),$option-($into+strlen('INTO #ExportResult')))
-            ."\n)\n".substr($tail,0,-1)." OPTION (MAXDOP 1);";
-        if(substr_count($candidate,'?')!==7||str_contains($candidate,'INTO #ExportResult')) {
+            .substr($candidate, $start, $into - $start)
+            .substr($candidate, $into + strlen('INTO #ExportResult'), $option - ($into + strlen('INTO #ExportResult')))
+            ."\n)\n".substr($tail, 0, -1).' OPTION (MAXDOP 1);';
+        if (substr_count($candidate, '?') !== 7 || str_contains($candidate, 'INTO #ExportResult')) {
             throw new LogicException('Combined SQL validation failed.');
         }
 

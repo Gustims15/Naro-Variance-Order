@@ -14,7 +14,7 @@ use Throwable;
 
 final class DashboardCache
 {
-    private const string FORMAT = 'dashboard-summary-v4-carlane-period-total-kpi-v1';
+    private const string FORMAT = 'dashboard-v9-scoped-periods';
 
     private const int TTL = 86400;
 
@@ -24,36 +24,41 @@ final class DashboardCache
 
     public function __construct(private readonly DashboardRead $reader) {}
 
-    /** @return array{0: array, 1: string} */
-    public function monthly(User $actor, ?int $carmaker, ?int $model, string $month): array
+    public function monthly(User $actor, int $carmaker, int $model, string $month): array
     {
         return $this->remember($actor, ['monthly-wow-compact-v4-period-variance', $carmaker, $model, $month],
             fn (): array => $this->reader->monthly($actor, $carmaker, $model, $month));
     }
 
-    /** @return array{0: array, 1: string} */
-    public function weekly(User $actor, ?int $carmaker, ?int $model, ?string $start, ?string $end): array
+    public function weekly(User $actor, int $carmaker, int $model, string $start, string $end, bool $compact = false): array
     {
-        return $this->remember($actor, ['weekly-wow-v2', $carmaker, $model, $start, $end],
-            fn (): array => $this->reader->weekly($carmaker, $model, $start, $end));
+        return $this->remember($actor, ['weekly-v9-batch', $carmaker, $model, $start, $end, $compact],
+            fn (): array => $this->reader->weekly($carmaker, $model, $start, $end, $compact));
+    }
+
+    public function periods(User $actor, int $carmaker, int $model): array
+    {
+        return $this->remember($actor, ['periods', $carmaker, $model], fn (): array => [
+            'periods' => $this->reader->periods($carmaker, $model),
+            'months' => $this->reader->months($carmaker, $model),
+        ]);
     }
 
     private function remember(User $actor, array $scope, Closure $compute): array
     {
         Gate::forUser($actor)->authorize(Permission::ViewDashboard->value);
 
-        // Never publish uncommitted data or read a committed cache inside transactions.
         if (DB::transactionLevel() !== 0) {
             return [$compute(), 'BYPASS'];
         }
 
         try {
-            $before = $this->sourceRevision();
+            $before = $this->sourceRevision($scope[1], $scope[2]);
             $key = hash('sha256', json_encode([
-                self::FORMAT, VarianceScheduling::ALGORITHM, (int) $actor->Id, $scope, $before,
+                self::FORMAT, VarianceScheduling::ALGORITHM, $scope, $before,
             ], JSON_THROW_ON_ERROR));
             $cached = Cache::store('dashboard')->get($key);
-            if (is_array($cached) && hash_equals($before, $this->sourceRevision())) {
+            if (is_array($cached) && hash_equals($before, $this->sourceRevision($scope[1], $scope[2]))) {
                 return [$cached, 'HIT'];
             }
         } catch (Throwable $exception) {
@@ -62,11 +67,9 @@ final class DashboardCache
             return [$compute(), 'BYPASS'];
         }
 
-        // The original calculation and its existing locks/validation are unchanged.
         $data = $compute();
         try {
-            // Do not publish a result computed while an input version was changing.
-            if (hash_equals($before, $this->sourceRevision()) && $this->store($key, $data)) {
+            if (hash_equals($before, $this->sourceRevision($scope[1], $scope[2])) && $this->store($key, $data)) {
                 return [$data, 'MISS'];
             }
         } catch (Throwable $exception) {
@@ -76,46 +79,42 @@ final class DashboardCache
         return [$data, 'BYPASS'];
     }
 
-    private function sourceRevision(): string
+    private function sourceRevision(int $maker, int $lane): string
     {
-        // Snapshot facts are immutable through the application's import workflow.
-        // A revision creates a new version with a NormalizedDataHash.
-        // CV mappings are versioned and protected by existing SQL triggers.
-        // Include period metadata itself: backfill can modify it in-place.
-        // No scanning large order/variance detail tables on cache hits.
         $row = DB::selectOne(<<<'SQL'
+            DECLARE @maker int = ?, @lane int = ?;
             SELECT CONVERT(varchar(64), HASHBYTES('SHA2_256', (
                 SELECT
                     DB_NAME() AS DatabaseName,
                     CONVERT(nvarchar(128), SERVERPROPERTY('ServerName')) AS ServerName,
                     JSON_QUERY((SELECT Id, CarMakerName, IsActive, IsDeleted, RegisterDate, UpdateDate
-                        FROM dbo.CarMakers ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CarMakers,
+                        FROM dbo.CarMakers WHERE Id = @maker ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CarMakers,
                     JSON_QUERY((SELECT Id, CarMakerId, CarModelName, RegisterDate, UpdateDate
-                        FROM dbo.CarModels ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Models,
+                        FROM dbo.CarModels WHERE Id = @lane ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Models,
                     JSON_QUERY((SELECT Id, CarMakerId, SnapshotDate, RegisterDate, UpdateDate
-                        FROM dbo.Snapshots ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Snapshots,
+                        FROM dbo.Snapshots WHERE CarMakerId = @maker ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Snapshots,
                     JSON_QUERY((SELECT Id, SnapshotId, CarMakerId, ImportBatchId, VersionNumber,
                         NormalizedDataHash, CvVersionId, ActualUntilDate, IsActive, IsDeleted, RegisterDate, UpdateDate
-                        FROM dbo.SnapshotVersions ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Versions,
+                        FROM dbo.SnapshotVersions WHERE CarMakerId = @maker ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Versions,
                     JSON_QUERY((SELECT b.Id, b.Status, b.IsDeleted, b.RegisterDate, b.UpdateDate
                         FROM dbo.ImportBatches b WHERE EXISTS (
-                            SELECT 1 FROM dbo.SnapshotVersions v WHERE v.ImportBatchId = b.Id)
+                            SELECT 1 FROM dbo.SnapshotVersions v WHERE v.ImportBatchId = b.Id AND v.CarMakerId = @maker)
                         ORDER BY b.Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Batches,
                     JSON_QUERY((SELECT Id, SnapshotVersionId, CarModelId, WorksheetOrder
-                        FROM dbo.SnapshotWorksheets ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Worksheets,
+                        FROM dbo.SnapshotWorksheets WHERE CarModelId = @lane ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Worksheets,
                     JSON_QUERY((SELECT Id, SnapshotWorksheetId, SrNumber, SrIssueDate, EtdPort,
                         SourceColumnNumber, PeriodOrder, TimeChartYear, TimeChartMonth, TimeChartWeek
-                        FROM dbo.SnapshotPeriods ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Periods,
+                        FROM dbo.SnapshotPeriods WHERE SnapshotWorksheetId IN (SELECT Id FROM dbo.SnapshotWorksheets WHERE CarModelId = @lane) ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Periods,
                     JSON_QUERY((SELECT Id, VersionNumber, PreviousVersionId, RegisterDate
                         FROM dbo.CvVersions ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CvVersions,
                     JSON_QUERY((SELECT Id, SnapshotVersionId, PreviousCvVersionId, NewCvVersionId, RegisterDate
-                        FROM dbo.SnapshotCvBindingChanges ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CvBindings,
+                        FROM dbo.SnapshotCvBindingChanges WHERE SnapshotVersionId IN (SELECT Id FROM dbo.SnapshotVersions WHERE CarMakerId = @maker) ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS CvBindings,
                     JSON_QUERY((SELECT Id, LatestVersionId, PreviousVersionId, ActualUntilDate,
                         AlgorithmVersion, Status, IsCurrent, StartedAt, CompletedAt, RegisterDate, UpdateDate
-                        FROM dbo.VarianceRuns ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Runs
+                        FROM dbo.VarianceRuns WHERE LatestVersionId IN (SELECT Id FROM dbo.SnapshotVersions WHERE CarMakerId = @maker) ORDER BY Id FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Runs
                 FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER
             )), 2) AS Revision
-            SQL, [], false);
+            SQL, [$maker, $lane], false);
         $revision = $row?->Revision;
         if (! is_string($revision) || preg_match('/\A[0-9a-f]{64}\z/i', $revision) !== 1) {
             throw new \RuntimeException('Could not determine dashboard source revision.');
@@ -126,15 +125,13 @@ final class DashboardCache
 
     private function store(string $key, array $data): bool
     {
-        // Budget includes serialized file payload plus conservative framework overhead.
         $bytes = strlen(serialize($data)) + 1024;
         if ($bytes > self::MAX_BYTES) {
             return false;
         }
 
         $cache = Cache::store('dashboard');
-        // Bound disk usage using a short non-blocking maintenance lock.
-        // On contention, return fresh data without storing it.
+
         return $cache->lock('capacity-maintenance', 30)->get(function () use ($cache, $key, $data, $bytes): bool {
             $directory = config('cache.stores.dashboard.path');
             if (! is_string($directory) || $directory === '') {

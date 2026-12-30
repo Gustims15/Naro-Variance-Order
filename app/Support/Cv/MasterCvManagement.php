@@ -367,7 +367,8 @@ final class MasterCvManagement
         };
     }
 
-    /** @param list<string> $products
+    /**
+     * @param  list<string>  $products
      * @return array<string, object{Id: int, ProductNo: string, CvCode: string}>
      */
     private function activeMappings(Connection $connection, array $products): array

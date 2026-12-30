@@ -50,3 +50,18 @@ test('summary family options omit incomplete or reversed range and accept comple
     assert.equal(params('families',valid).get('start_period'), '2026-11');
     assert.equal(params('families',valid).get('end_period'), '2027-01');
 });
+
+test('summary CV cache keys include grouping, range, maker, lane and Family', () => {
+    const context = {period:'monthly_summary',summaryGrouping:'family_cv',summaryStart:'2026-11',summaryEnd:'2027-01'};
+    const query = params('cvs', context);
+    assert.equal(query.get('summary_grouping'), 'family_cv');
+    assert.equal(query.get('start_period'), '2026-11');
+    assert.equal(query.get('end_period'), '2027-01');
+    assert.equal(query.get('customer_ids[]'), '4');
+    assert.equal(query.get('model_ids[]'), '5');
+    assert.equal(query.get('families[]'), 'BODY');
+    assert.notEqual(String(query), String(params('cvs', {...context, summaryGrouping:'family'})));
+    assert.notEqual(String(query), String(params('cvs', {...context, summaryEnd:'2027-02'})));
+    assert.equal(params('cvs', {...context, summaryEnd:''}).has('start_period'), false);
+    assert.equal(params('cvs', {period:'monthly'}).has('summary_grouping'), false);
+});

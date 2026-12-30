@@ -46,24 +46,6 @@
 }
 .export-modal .export-icon svg { width: 21px; height: 21px; }
 .export-modal .modal-header h2 { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.35; }
-.export-modal .modal-close {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--export-muted);
-    font-size: 23px;
-    line-height: 1;
-    cursor: pointer;
-}
-.export-modal .modal-close:hover:not(:disabled) { background: #f1f5f9; color: var(--export-ink); }
-.export-modal .modal-close:disabled { opacity: .45; cursor: not-allowed; }
-
 .export-modal .modal-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -72,7 +54,6 @@
     padding: 0;
 }
 .export-modal fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-/* The report selector and filter grid share the existing disabled fieldset. */
 .export-modal .export-inputs {
     display: grid;
     grid-template-columns: 218px minmax(0, 1fr);
@@ -270,7 +251,6 @@
     border-top: 1px solid var(--export-line);
     background: #fff;
 }
-/* Export progress is limited to the modal footer. */
 .export-modal .export-progress {
     flex: 1 0 100%;
     box-sizing: border-box;

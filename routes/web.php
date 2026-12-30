@@ -3,8 +3,8 @@
 use App\Enums\Permission;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\SessionController;
-use App\Http\Controllers\CarModelController;
 use App\Http\Controllers\CarMakerController;
+use App\Http\Controllers\CarModelController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExportController;
 use App\Http\Controllers\ImportController;
@@ -122,6 +122,10 @@ Route::middleware([
             Route::patch('/{account}/status', [UserController::class, 'setStatus'])
                 ->whereNumber('account')
                 ->name('status');
+
+            Route::delete('/{account}', [UserController::class, 'destroy'])
+                ->whereNumber('account')
+                ->name('destroy');
 
             Route::put('/{account}/password', [UserController::class, 'resetPassword'])
                 ->whereNumber('account')

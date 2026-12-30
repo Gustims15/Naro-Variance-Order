@@ -2,6 +2,7 @@
 
 namespace App\Support\Exports;
 
+use App\Models\ExportRequest;
 use App\Models\User;
 use App\Support\Monthly\MonthlySpreadsheetCellCache;
 use DateTimeImmutable;
@@ -40,8 +41,6 @@ final class ExcelReportGenerator
 
     private int $memoryLimit = 0;
 
-    // Stable positional schema for the private temporary spool. This is not
-    // an Excel schema and is never published or stored in the database.
     private const array SPOOL_FIELDS = [
         '_product', '_pair', '_column', '_lane', '_isOrder', 'CarModelId', 'SourceCarName', 'ProductNo',
         'CvCode', 'Family', 'SnapshotDate', 'Classification', 'ReviewReason', 'SrNumber',
@@ -52,7 +51,6 @@ final class ExcelReportGenerator
 
     public function __construct(private readonly ExportDataProvider $provider) {}
 
-    /** @return array{FilePath: string, FileName: string, FileSize: int, ReportType: string} */
     public function generate(User $actor, int $requestId, string $type = self::ORDER, ?callable $progress = null): array
     {
         $requestedType = $type;
@@ -79,6 +77,7 @@ final class ExcelReportGenerator
         $cellCache = $previousCellCache = null;
         $cellCacheDirectory = null;
         $cacheStats = null;
+        $quantities = null;
         $estimatedCells = 0;
         $spoolBytes = null;
         try {
@@ -96,6 +95,8 @@ final class ExcelReportGenerator
             [$models, $carmaker] = $this->spool($actor, $requestId, $type, $spool, $firstOnly);
             $spoolBytes = fstat($spool)['size'] ?? null;
             $durations['query_ms'] = $this->provider->queryNanoseconds() / 1_000_000;
+            $durations['result_ready_ms'] = $this->provider->resultReadyNanoseconds() / 1_000_000;
+            $durations['fetch_cleanup_ms'] = $durations['query_ms'] - $durations['result_ready_ms'];
             $durations['mapping_spool_ms'] = (hrtime(true) - $phaseStarted - $this->provider->queryNanoseconds()) / 1_000_000;
             if ($progress !== null) {
                 $progress(1);
@@ -107,20 +108,21 @@ final class ExcelReportGenerator
             if (! rewind($spool)) {
                 throw new RuntimeException('Could not rewind export spool.');
             }
-            // ETD PORT adds a header, not a populated data column. Keep the
-            // established workload estimate for the memory/cache policy.
+
             foreach ($models as $model) {
                 $estimatedCells += $model['rows'] * max(8, 7 + count($model['columns']));
             }
             if (self::useCellCache($estimatedCells, $this->availableMemory())) {
-                // Use the same bounded, exact-byte cache proven on Monthly.
                 $cellCacheDirectory = $directory.DIRECTORY_SEPARATOR.'.weekly-cells-'.bin2hex(random_bytes(16));
                 if (! mkdir($cellCacheDirectory, 0700) && ! is_dir($cellCacheDirectory)) {
                     throw new RuntimeException('Could not create private Weekly cell cache directory.');
                 }
                 $previousCellCache = Settings::getCache();
-                $cellCache = new MonthlySpreadsheetCellCache($cellCacheDirectory.DIRECTORY_SEPARATOR.'cells.cache', compactOffsets: true);
+                $cellCache = new MonthlySpreadsheetCellCache($cellCacheDirectory.DIRECTORY_SEPARATOR.'cells.cache', bufferLimit: 8 * 1024 * 1024, compactOffsets: true);
                 Settings::setCache($cellCache);
+            }
+            if ($cellCache !== null || $estimatedCells >= 12000) {
+                $quantities = new WeeklyQuantityStream($directory);
             }
             $book = new Spreadsheet;
             $book->removeSheetByIndex(0);
@@ -140,7 +142,7 @@ final class ExcelReportGenerator
                 $sheet->setCellValue('A2', 'Tidak ada produk yang memenuhi kriteria pada periode dan filter ini.');
                 $sheet->getColumnDimension('A')->setWidth(80);
             } else {
-                $this->write($book, $spool, $models, $type);
+                $this->write($book, $spool, $models, $firstOnly ? self::ORDER : $type, $quantities, ! $firstOnly);
             }
             $durations['cell_writing_ms'] = (hrtime(true) - $phaseStarted - $this->stylingNanoseconds) / 1_000_000;
             $durations['styling_merge_ms'] = $this->stylingNanoseconds / 1_000_000;
@@ -149,7 +151,6 @@ final class ExcelReportGenerator
             }
             $diagnostics->phase('writer_setup');
             $book->setActiveSheetIndex(0);
-            // Model metadata and the private spool are no longer needed by the writer.
             unset($models, $model);
             $this->styleIndexes = $this->excelDates = [];
             fclose($spool);
@@ -167,7 +168,13 @@ final class ExcelReportGenerator
             $phase = 'save_xlsx';
             $diagnostics->phase($phase);
             $phaseStarted = hrtime(true);
+            $quantities?->rememberStyles($book);
             $writer->save($temporary);
+            if ($quantities !== null) {
+                $mergeStarted = hrtime(true);
+                $quantities->merge($temporary, $book);
+                $durations['quantity_merge_ms'] = (hrtime(true) - $mergeStarted) / 1_000_000;
+            }
             $durations['save_xlsx_ms'] = (hrtime(true) - $phaseStarted) / 1_000_000;
             if ($progress !== null) {
                 $progress(3);
@@ -190,6 +197,7 @@ final class ExcelReportGenerator
         } finally {
             $diagnostics->phase('cleanup');
             self::$building = false;
+            $quantities?->clear();
             $cacheStats = $cellCache?->statistics();
             unset($writer);
             $book?->disconnectWorksheets();
@@ -226,6 +234,11 @@ final class ExcelReportGenerator
                 'estimated_cells' => $estimatedCells,
                 'spool_bytes' => $spoolBytes,
                 'cell_cache' => $cacheStats,
+                'weekly_writer' => $firstOnly ? 'v6' : 'v7',
+                'complete_rows' => $quantities?->completeRowCount() ?? 0,
+                'report_type' => $requestedType,
+                'streamed_cells' => $quantities?->count() ?? 0,
+                'peak_mib' => round(memory_get_peak_usage(true) / 1048576, 1),
                 'memory_limit_before' => $originalMemoryLimit,
                 'memory_limit_after' => ini_get('memory_limit'),
                 'runtime' => $runtime,
@@ -233,15 +246,12 @@ final class ExcelReportGenerator
         }
     }
 
-    /** @param resource $stream */
     private function spool(User $actor, int $requestId, string $type, $stream, bool $allowEmpty = false): array
     {
-        [$models, $carmaker] = $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true), $type, $stream, allowEmpty: $allowEmpty);
+        [$models, $carmaker] = $this->spoolRows($this->provider->batches($actor, $requestId, reportOnly: true, asArrays: true), $type, $stream, allowEmpty: $allowEmpty);
         if ($models === [] && $allowEmpty) {
-            $carmaker = ['id' => (int) \App\Models\ExportRequest::query()->findOrFail($requestId)->CarMakerId];
+            $carmaker = ['id' => (int) ExportRequest::query()->findOrFail($requestId)->CarMakerId];
         }
-        // Always use the manifest, never shrink the selected range because a filter
-        // or missing product removes rows from the first or last snapshot.
         $snapshots = $this->provider->outputSnapshots();
         if ($snapshots === []) {
             throw new ExportRejected('The selected report has no pinned output snapshots.');
@@ -255,21 +265,22 @@ final class ExcelReportGenerator
         return [$models, $carmaker];
     }
 
-    /** @param iterable<list<object>> $batches
-     * @param  resource  $stream
-     */
     private function spoolRows(iterable $batches, string $type, $stream, bool $compact = true, bool $allowEmpty = false): array
     {
         $fieldNames = $type === self::ORDER_VARIANCE
             ? [...self::SPOOL_FIELDS, ...self::SPOOL_VARIANCE_FIELDS]
             : self::SPOOL_FIELDS;
         $fields = array_fill_keys($fieldNames, null);
+        $columnKeys = [];
+        $lastSr = $srKey = null;
         $models = [];
         $seenSnapshots = [];
         $carmaker = null;
         $lastProduct = $lastPair = null;
         $lastModel = $lastProductNo = $lastVersionId = $lastProductId = null;
         $product = $pair = null;
+        $productNo = $pairNo = 0;
+        $lastSource = null;
         $occurrences = $lanes = [];
         $laneCount = 0;
         foreach ($batches as $batch) {
@@ -295,12 +306,12 @@ final class ExcelReportGenerator
                 }
                 $model = (int) $row['CarModelId'];
                 if ($model !== $lastModel || $row['ProductNo'] !== $lastProductNo) {
-                    $product = json_encode([$model, $row['ProductNo']], JSON_THROW_ON_ERROR);
+                    $product = $compact ? ++$productNo : json_encode([$model, $row['ProductNo']], JSON_THROW_ON_ERROR);
                     $lastModel = $model;
                     $lastProductNo = $row['ProductNo'];
                 }
                 if ($product !== $lastProduct || $row['SnapshotVersionId'] !== $lastVersionId || $row['ProductId'] !== $lastProductId) {
-                    $pair = json_encode([$product, $row['SnapshotVersionId'], $row['ProductId']], JSON_THROW_ON_ERROR);
+                    $pair = $compact ? ++$pairNo : json_encode([$product, $row['SnapshotVersionId'], $row['ProductId']], JSON_THROW_ON_ERROR);
                     $lastVersionId = $row['SnapshotVersionId'];
                     $lastProductId = $row['ProductId'];
                 }
@@ -322,9 +333,12 @@ final class ExcelReportGenerator
                 $row['_column'] = null;
                 $row['_lane'] = 0;
                 if ($row['SrIssueDate'] !== null) {
-                    $key = $this->column($row['EtdPort']);
+                    $key = $row['EtdPort'] === null ? 'null' : ($columnKeys[$row['EtdPort']] ??= $this->column($row['EtdPort']));
                     if ($row['_isOrder']) {
-                        $srKey = json_encode($row['SrNumber'], JSON_THROW_ON_ERROR);
+                        if ($srKey === null || $lastSr !== $row['SrNumber']) {
+                            $lastSr = $row['SrNumber'];
+                            $srKey = json_encode($lastSr, JSON_THROW_ON_ERROR);
+                        }
                         $ordinal = $occurrences[$srKey][$key] ?? 0;
                         $occurrences[$srKey][$key] = $ordinal + 1;
                         if (! isset($lanes[$srKey][$ordinal])) {
@@ -338,21 +352,27 @@ final class ExcelReportGenerator
                     $models[$model]['columns'][$key]['etd'] = $row['EtdPort'];
                     $row['_column'] = $key;
                     if ($type === self::ORDER_VARIANCE && $row['ActualVarianceDetailId'] !== null) {
-                        $key = $this->column($row['ActualEtdPort']);
+                        $key = $row['ActualEtdPort'] === null ? 'null' : ($columnKeys[$row['ActualEtdPort']] ??= $this->column($row['ActualEtdPort']));
                         $models[$model]['columns'][$key]['etd'] = $row['ActualEtdPort'];
                     }
                 }
-                $selected = array_intersect_key($row, $fields);
-                if ($compact) {
-                    // array_replace preserves the fixed schema order even
-                    // when PDO returns columns in a different order.
-                    // No casting, rounding or conversion of cell values.
-                    if (count($selected) !== count($fields)) {
-                        throw new LogicException('Weekly spool row is missing required fields.');
+                $source = $row['_weeklyKey'] ?? null;
+                if ($compact && $source !== null && $source === $lastSource) {
+                    $selected = [$row['_column'], $row['_lane'], $row['_isOrder'], $row['SrNumber'],
+                        $row['OriginalQty'], $row['OriginalCum'], $row['SrIssueDate']];
+                } elseif ($compact) {
+                    $selected = [];
+                    foreach (self::SPOOL_FIELDS as $field) {
+                        if (! array_key_exists($field, $row)) {
+                            throw new LogicException('Weekly spool row is missing required fields.');
+                        }
+                        $selected[] = $row[$field];
                     }
-                    $selected = array_values(array_replace($fields, $selected));
+                } else {
+                    $selected = array_intersect_key($row, $fields);
                 }
-                $buffer .= json_encode($selected, JSON_THROW_ON_ERROR)."\n";
+                $lastSource = $source;
+                $buffer .= json_encode($selected, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n";
             }
             if ($buffer !== '' && fwrite($stream, $buffer) !== strlen($buffer)) {
                 throw new RuntimeException('Could not write export spool.');
@@ -381,8 +401,7 @@ final class ExcelReportGenerator
         return json_encode($etd, JSON_THROW_ON_ERROR);
     }
 
-    /** @param resource $stream */
-    private function write(Spreadsheet $book, $stream, array $models, string $type): void
+    private function write(Spreadsheet $book, $stream, array $models, string $type, ?WeeklyQuantityStream $quantities = null, bool $wholeRows = true): void
     {
         $this->styleIndexes = $this->excelDates = [];
         $models = $this->worksheetTitles($models);
@@ -390,17 +409,28 @@ final class ExcelReportGenerator
         $modelId = $product = $pair = null;
         $rowNumber = 6;
         $columns = $summary = $pairRows = [];
+        $columnNumbers = [];
         $endpoints = [];
         $pairRow = 0;
+        $pending = [];
+        $sheetNo = 0;
+        $styles = $diffStyles = $identityStyles = [];
         $productIdentity = null;
         $hasOrders = false;
         foreach ($this->historicalRows($stream) as $row) {
+            if ($pending !== [] && $pair !== $row['_pair']) {
+                $followed = $row['_isOrder'] && $modelId === (int) $row['CarModelId'];
+                $this->flushQuantities($quantities, $sheet, $sheetNo, $pending, $styles, $columnNumbers, $followed);
+                $pending = [];
+            }
             if ($product !== $row['_product']) {
                 if ($sheet !== null) {
-                    $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints);
+                    $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints, $quantities, $sheetNo, $diffStyles);
                 }
                 if ($modelId !== (int) $row['CarModelId']) {
                     $modelId = (int) $row['CarModelId'];
+                    $sheetNo++;
+                    $styles = $diffStyles = $identityStyles = [];
                     [$sheet, $columns] = $this->sheet($book, $modelId, $models[$modelId]);
                     $endpoints = $models[$modelId]['endpoints'];
                     $rowNumber = 6;
@@ -429,18 +459,40 @@ final class ExcelReportGenerator
                 $rowNumber += 2;
                 $this->assertLastRow($rowNumber - 1);
                 $identityStyle = ['fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DDEBF7']]];
-                foreach (['A' => $row['SourceCarName'], 'B' => $row['ProductNo'], 'C' => $row['CvCode'], 'D' => $row['Family']] as $column => $value) {
-                    $this->text($sheet, $column.$pairRow, $value);
-                    if ($column !== 'B') {
+                $review = WeeklyReviewComment::shouldShow($row['Classification'], $row['ReviewReason']);
+                $prefix = $quantities !== null && $identityStyles !== []
+                    ? $this->identityXml($row, $pairRow, $identityStyles, $review, $wholeRows)
+                    : null;
+                if ($prefix === null || $review) {
+                    $this->text($sheet, 'A'.$pairRow, $row['SourceCarName']);
+                    $this->styleCell($sheet, 'A'.$pairRow, 'identity', $identityStyle);
+                    $this->text($sheet, 'B'.$pairRow, $row['ProductNo']);
+                }
+                if ($prefix !== null) {
+                    $pending[$pairRow]['identityCount'] = $review ? 4 : 6;
+                    $pending[$pairRow]['identity'] = $prefix;
+                } else {
+                    foreach (['C' => $row['CvCode'], 'D' => $row['Family'], 'F' => $row['SrNumber']] as $column => $value) {
+                        $this->text($sheet, $column.$pairRow, $value);
                         $this->styleCell($sheet, $column.$pairRow, 'identity', $identityStyle);
                     }
+                    $this->date($sheet, 'E'.$pairRow, $row['SnapshotDate'], 'dd/mm/yyyy');
+                    if ($quantities !== null && $identityStyles === [] && $row['SnapshotDate'] !== null) {
+                        foreach (['A', 'B', 'C', 'D', 'E', 'F'] as $column) {
+                            $index = $sheet->getCell($column.$pairRow)->getXfIndex();
+                            $identityStyles[$column] = $index;
+                            $quantities->useStyle($index);
+                        }
+                    }
                 }
-                $this->date($sheet, 'E'.$pairRow, $row['SnapshotDate'], 'dd/mm/yyyy');
-                $this->text($sheet, 'F'.$pairRow, $row['SrNumber']);
-                $this->styleCell($sheet, 'F'.$pairRow, 'identity', $identityStyle);
-                $this->text($sheet, 'G'.$pairRow, 'Qty');
-                $this->text($sheet, 'G'.($pairRow + 1), 'Cum');
-                if (WeeklyReviewComment::shouldShow($row['Classification'], $row['ReviewReason'])) {
+                if ($wholeRows && $quantities !== null) {
+                    $pending[$pairRow]['label'] = 'Qty';
+                    $pending[$pairRow + 1]['label'] = 'Cum';
+                } else {
+                    $this->text($sheet, 'G'.$pairRow, 'Qty');
+                    $this->text($sheet, 'G'.($pairRow + 1), 'Cum');
+                }
+                if ($review) {
                     $sheet->getComment('B'.$pairRow)->getText()->createTextRun($row['Classification'].': '.($row['ReviewReason'] ?? ''));
                 }
             }
@@ -457,45 +509,138 @@ final class ExcelReportGenerator
                         continue;
                     }
 
-                    $address = $column.$valueRow;
-                    $cell = $sheet->getCellCollection()->has($address)
-                        ? $sheet->getCell($address) : $sheet->createNewCell($address);
-                    $cell = ExcelReportNumbers::write($sheet, $cell, $value);
                     $format = preg_match('/\.[0-9]*[1-9]/', (string) $value) ? self::NUMBER_FORMAT : '#,##0';
-
-                    if ($color === null && $format === '#,##0') {
-                        continue;
+                    if ($quantities !== null) {
+                        $pending[$valueRow][$column] = [(string) $value, $format, $color, $changed];
+                    } else {
+                        $this->quantityCell($sheet, $column.$valueRow, $value, $format, $color, $changed);
                     }
-                    $attributes = ['numberFormat' => ['formatCode' => $format]];
-                    if ($color !== null) {
-                        $attributes['fill'] = ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $color]];
-                    }
-                    if ($changed) {
-                        $attributes['font'] = ['color' => ['rgb' => '000000']];
-                    }
-                    $this->styleCell($sheet, $cell, 'quantity-'.$format.'-'.$color, $attributes);
                 }
             }
             $this->memoryGuard();
         }
+        if ($pending !== []) {
+            $this->flushQuantities($quantities, $sheet, $sheetNo, $pending, $styles, $columnNumbers);
+        }
         if ($sheet !== null) {
-            $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints);
+            $this->finishProduct($sheet, $rowNumber, $summary, $columns, $type, $hasOrders ? null : $productIdentity, $endpoints, $quantities, $sheetNo, $diffStyles);
         }
     }
 
-    private function decodeSpoolRow(string $line): array
+    private function identityXml(array $record, int $row, array $styles, bool $review, bool $wholeRows): ?string
+    {
+        $snapshot = $record['SnapshotDate'];
+        if ($snapshot === null || (! $wholeRows && ($record['CvCode'] === null || $record['Family'] === null || $record['SrNumber'] === null))) {
+            return null;
+        }
+        $xml = '';
+        $fields = ['C' => 'CvCode', 'D' => 'Family', 'E' => 'SnapshotDate', 'F' => 'SrNumber'];
+        if (! $review) {
+            $fields = ['A' => 'SourceCarName', 'B' => 'ProductNo'] + $fields;
+        }
+        foreach ($fields as $column => $field) {
+            $value = $record[$field];
+            $xml .= '<c r="'.$column.$row.'" s="'.$styles[$column].'"';
+            if ($value === null && $column !== 'B') {
+                $xml .= '/>';
+            } elseif ($column === 'E') {
+                $date = $this->excelDates[$snapshot] ??= Date::PHPToExcel(new DateTimeImmutable($snapshot, new DateTimeZone('UTC')));
+                $xml .= ' t="n"><v>'.$date.'</v></c>';
+            } else {
+                $value = (string) $value;
+                if ($value === '' || strlen($value) > 32767 || preg_match('/[\x00-\x1f]|_x[0-9a-f]{4}_/i', $value)) {
+                    return null;
+                }
+                $text = htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+                $xml .= ' t="inlineStr"><is><t xml:space="preserve">'.$text.'</t></is></c>';
+            }
+        }
+
+        return $xml;
+    }
+
+    private function quantityCell(Worksheet $sheet, string $address, string $value, string $format, ?string $color, bool $changed): int
+    {
+        $cell = $sheet->getCellCollection()->has($address)
+            ? $sheet->getCell($address) : $sheet->createNewCell($address);
+        $cell = ExcelReportNumbers::write($sheet, $cell, $value);
+        if ($color !== null || $format !== '#,##0') {
+            $attributes = ['numberFormat' => ['formatCode' => $format]];
+            if ($color !== null) {
+                $attributes['fill'] = ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => $color]];
+            }
+            if ($changed) {
+                $attributes['font'] = ['color' => ['rgb' => '000000']];
+            }
+            $this->styleCell($sheet, $cell, 'quantity-'.$format.'-'.$color, $attributes);
+        }
+
+        return $cell->getXfIndex();
+    }
+
+    private function flushQuantities(WeeklyQuantityStream $stream, Worksheet $sheet, int $sheetNo, array $pending, array &$styles, array &$columnNumbers, bool $followed = false): void
+    {
+        ksort($pending, SORT_NUMERIC);
+        foreach ($pending as $row => $cells) {
+            $prefix = $cells['identity'] ?? '';
+            $extra = $cells['identityCount'] ?? 0;
+            $label = $cells['label'] ?? null;
+            unset($cells['identity'], $cells['identityCount'], $cells['label']);
+            $xml = [];
+            foreach ($cells as $column => [$value, $format, $color, $changed]) {
+                $style = $styles[$format][$color ?? ''][(int) $changed] ?? null;
+                if ($style === null || ! ExcelReportNumbers::canStream($value)) {
+                    if ($label !== null) {
+                        $this->text($sheet, 'G'.$row, $label);
+                    }
+                    foreach ($cells as $letter => [$number, $pattern, $fill, $revision]) {
+                        $index = $this->quantityCell($sheet, $letter.$row, $number, $pattern, $fill, $revision);
+                        $stream->useStyle($index);
+                        $styles[$pattern][$fill ?? ''][(int) $revision] = $index;
+                    }
+                    if ($extra > 0) {
+                        $stream->append($sheetNo, $row, '', $extra, $prefix);
+                    }
+                    continue 2;
+                }
+                $xml[$columnNumbers[$column] ??= Coordinate::columnIndexFromString($column)] = '<c r="'.$column.$row.'" s="'.$style.'" t="n"><v>'.$value.'</v></c>';
+            }
+            ksort($xml, SORT_NUMERIC);
+            if ($label !== null) {
+                if ($followed && ($label === 'Cum' || $extra === 6)) {
+                    $item = '<c r="G'.$row.'" t="inlineStr"><is><t>'.$label.'</t></is></c>';
+                    $stream->completeRow($sheetNo, $row, $prefix.$item.implode('', $xml), count($xml) + $extra + 1);
+                    continue;
+                }
+                $this->text($sheet, 'G'.$row, $label);
+            }
+            if ($xml !== [] || $extra > 0) {
+                $stream->append($sheetNo, $row, implode('', $xml), count($xml) + $extra, $prefix);
+            }
+        }
+    }
+
+    private function decodeSpoolRow(string $line, ?array &$header): array
     {
         $data = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
         if (! is_array($data)) {
             throw new RuntimeException('Invalid Weekly spool row.');
         }
-        // Keep associative rows readable for existing regression fixtures.
         if (! array_is_list($data)) {
+            $header = null;
+
             return $data;
         }
         $width = count($data);
+        if ($width === 7 && $header !== null) {
+            $row = $header;
+            [$row['_column'], $row['_lane'], $row['_isOrder'], $row['SrNumber'],
+                $row['OriginalQty'], $row['OriginalCum'], $row['SrIssueDate']] = $data;
+
+            return $row;
+        }
         if ($width === count(self::SPOOL_FIELDS)) {
-            return array_combine(self::SPOOL_FIELDS, $data);
+            return $header = array_combine(self::SPOOL_FIELDS, $data);
         }
         if ($width === count(self::SPOOL_FIELDS) + count(self::SPOOL_VARIANCE_FIELDS)) {
             return array_combine([...self::SPOOL_FIELDS, ...self::SPOOL_VARIANCE_FIELDS], $data);
@@ -503,23 +648,15 @@ final class ExcelReportGenerator
         throw new RuntimeException('Invalid Weekly spool row width.');
     }
 
-    /**
-     * Read the ordered spool one product/snapshot at a time, preserving its row
-     * sequence. Complete each period map before testing changes so duplicates
-     * cannot accidentally be compared as a unique record.
-     *
-     * @param resource $stream
-     */
     private function historicalRows($stream): iterable
     {
-        $product = $version = null;
+        $product = $version = $header = null;
         $rows = $current = $previous = [];
         $hasOrders = false;
         while (($line = fgets($stream)) !== false) {
-            $row = $this->decodeSpoolRow($line);
+            $row = $this->decodeSpoolRow($line, $header);
             if ($product !== $row['_product'] || $version !== $row['SnapshotVersionId']) {
                 yield from $this->highlightSnapshot($rows, $current, $previous);
-                // Comparison-only snapshots have no visible order pair.
                 $previous = $product !== $row['_product'] ? [] : ($hasOrders ? $current : $previous);
                 $rows = $current = [];
                 $hasOrders = false;
@@ -550,8 +687,8 @@ final class ExcelReportGenerator
                     $current, $previous, $row['_column'], $row['SrIssueDate'], $row['ActualUntilDate'],
                 );
                 $row['_revised'] = [
-                    HistoricalOrderHighlight::changed($row['OriginalQty'], $before[0]),
-                    HistoricalOrderHighlight::changed($row['OriginalCum'], $before[1]),
+                    $row['OriginalQty'] !== $before[0] && HistoricalOrderHighlight::changed($row['OriginalQty'], $before[0]),
+                    $row['OriginalCum'] !== $before[1] && HistoricalOrderHighlight::changed($row['OriginalCum'], $before[1]),
                 ];
             }
             yield $row;
@@ -569,7 +706,6 @@ final class ExcelReportGenerator
         }
         unset($model);
 
-        // Reserve every original title so a generated suffix cannot rename a unique sheet.
         foreach ($models as &$model) {
             $base = $title = $model['title'];
             $key = mb_strtolower($base);
@@ -627,11 +763,10 @@ final class ExcelReportGenerator
         return [$sheet, $columns];
     }
 
-    private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null, array $endpoints = []): void
+    private function finishProduct(Worksheet $sheet, int &$row, array $summary, array $columns, string $type, ?array $identity = null, array $endpoints = [], ?WeeklyQuantityStream $stream = null, int $sheetNo = 0, array &$styles = []): void
     {
         if ($type === self::ORDER_VARIANCE) {
             $summary = WeeklyEndpointVariance::summarize($summary, $endpoints);
-            // Identify comparison-only products on their variance block, never as an order pair.
             if ($identity !== null) {
                 foreach (['A' => 'SourceCarName', 'B' => 'ProductNo', 'C' => 'CvCode', 'D' => 'Family'] as $column => $field) {
                     $this->text($sheet, $column.$row, $identity[$field]);
@@ -642,7 +777,7 @@ final class ExcelReportGenerator
                     );
                 }
             }
-            $counts = [];
+            $counts = $diffRows = [];
             $height = 2;
             ksort($summary, SORT_STRING);
             foreach ($summary as $value) {
@@ -652,14 +787,12 @@ final class ExcelReportGenerator
                 $target = $row + $offset;
                 $height = max($height, $offset + 2);
                 $this->assertLastRow($target + 1);
-                $cell = $this->writeComparisonValue($sheet, $column.$target, $value['delta']);
-                $this->styleCell($sheet, $cell ?? $column.$target, 'variance', [
-                    'font' => ['bold' => true], 'numberFormat' => ['formatCode' => '#,##0'],
-                ]);
-                $cell = $this->writeComparisonValue($sheet, $column.($target + 1), $value['percent'], true);
-                $this->styleCell($sheet, $cell ?? $column.($target + 1), 'percent', [
-                    'font' => ['bold' => true], 'numberFormat' => ['formatCode' => '0%'],
-                ]);
+                $diffRows[$target][$column] = $value['delta'];
+                $diffRows[$target + 1][$column] = $value['percent'];
+            }
+            ksort($diffRows, SORT_NUMERIC);
+            foreach ($diffRows as $line => $values) {
+                $this->writeDiffLine($sheet, $line, $values, ($line - $row) % 2 === 1, $stream, $sheetNo, $styles);
             }
             $this->assertLastRow($row + $height - 1);
             for ($offset = 0; $offset < $height; $offset += 2) {
@@ -674,32 +807,47 @@ final class ExcelReportGenerator
         $row += 2;
     }
 
-   private function writeComparisonValue(Worksheet $sheet, string $address, ?string $value, bool $percent = false): ?Cell
-        {
-            if ($value === 'N/A') {
-                $cell = $sheet->getCell($address)
-                    ->setValueExplicit($value, DataType::TYPE_STRING);
-
-                $this->styleCell($sheet, $cell, 'na-right', [
-                    'alignment' => [
-                        'horizontal' => Alignment::HORIZONTAL_RIGHT,
-                    ],
-                ]);
-
-                return $cell;
-            }
-
-            // Remove only redundant fractional zeros before the Excel precision
-            // check. Keep numeric values exact; round presentation via formats.
+    private function writeDiffLine(Worksheet $sheet, int $row, array $values, bool $percent, ?WeeklyQuantityStream $stream, int $sheetNo, array &$styles): void
+    {
+        $variant = $percent ? 'percent' : 'variance';
+        $format = $percent ? '0%' : '#,##0';
+        $xml = [];
+        $native = $stream === null;
+        foreach ($values as $column => $value) {
             if ($value !== null && str_contains($value, '.')) {
                 $value = rtrim(rtrim($value, '0'), '.');
-                if ($value === '' || $value === '-') {
-                    $value = '0';
-                }
+                $values[$column] = $value = ($value === '' || $value === '-') ? '0' : $value;
             }
-
-            return ExcelReportNumbers::write($sheet, $address, $value, $percent);
+            $style = $styles[$variant][(int) ($value === 'N/A')] ?? null;
+            if ($native || $style === null || $value === null || ($value !== 'N/A' && ! ExcelReportNumbers::canStream($value))) {
+                $native = true;
+                continue;
+            }
+            $body = $value === 'N/A' ? 't="inlineStr"><is><t>N/A</t></is>' : 't="n"><v>'.$value.'</v>';
+            $xml[Coordinate::columnIndexFromString($column)] = '<c r="'.$column.$row.'" s="'.$style.'" '.$body.'</c>';
         }
+        if (! $native) {
+            ksort($xml, SORT_NUMERIC);
+            $stream->append($sheetNo, $row, implode('', $xml), count($xml));
+
+            return;
+        }
+        foreach ($values as $column => $value) {
+            $address = $column.$row;
+            if ($value === 'N/A') {
+                $cell = $sheet->getCell($address)->setValueExplicit($value, DataType::TYPE_STRING);
+                $this->styleCell($sheet, $cell, 'na-right', ['alignment' => ['horizontal' => Alignment::HORIZONTAL_RIGHT]]);
+            } else {
+                $cell = ExcelReportNumbers::write($sheet, $address, $value, $percent) ?? $sheet->getCell($address);
+            }
+            $this->styleCell($sheet, $cell, $variant, [
+                'font' => ['bold' => true], 'numberFormat' => ['formatCode' => $format],
+            ]);
+            $index = $cell->getXfIndex();
+            $styles[$variant][(int) ($value === 'N/A')] = $index;
+            $stream?->useStyle($index);
+        }
+    }
 
     private function assertLastRow(int $row): void
     {
@@ -774,8 +922,6 @@ final class ExcelReportGenerator
 
     private static function useCellCache(int $estimatedCells, int $availableBytes): bool
     {
-        // Conservative estimation, not a memory guarantee. Keep room for the
-        // coordinate index, styles and XLSX writer; never raise the worker limit.
         $budgetCells = intdiv(max(0, $availableBytes - 96 * 1024 * 1024), 1024);
 
         return $estimatedCells >= self::LARGE_WORKBOOK_CELLS || $estimatedCells > $budgetCells;

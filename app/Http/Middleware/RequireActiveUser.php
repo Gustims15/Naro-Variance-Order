@@ -10,14 +10,12 @@ use Symfony\Component\HttpFoundation\Response;
 class RequireActiveUser
 {
     /**
-     * Handle an incoming request.
-     *
      * @param  Closure(Request): (Response)  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user('web');
-        if ($user !== null && ! $user->IsActive) {
+        if ($user !== null && (! $user->IsActive || $user->IsDeleted)) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

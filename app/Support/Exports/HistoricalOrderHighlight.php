@@ -4,10 +4,6 @@ namespace App\Support\Exports;
 
 use App\Support\Monthly\MonthlyDecimal;
 
-/**
- * Shared presentation rule for historical Qty/Cum revisions.
- * Period maps contain only unique, displayed order records.
- */
 final class HistoricalOrderHighlight
 {
     public const string REVISED_FILL = 'FFFF00';
@@ -19,7 +15,6 @@ final class HistoricalOrderHighlight
 
     public static function record(array &$periods, string $key, ?string $sr, ?string $qty, ?string $cum): void
     {
-        // A duplicate in either snapshot makes its physical report column ambiguous.
         $periods[$key] = array_key_exists($key, $periods) ? null : [$sr, $qty, $cum];
     }
 

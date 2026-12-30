@@ -4,6 +4,7 @@ namespace App\Support\Exports;
 
 use App\Models\ExportRequest;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -51,7 +52,6 @@ final class ExportFiles
         }
         try {
             if (flock($handle, LOCK_EX | LOCK_NB)) {
-                // Close first for Windows; expiry has already prevented new authorized downloads.
                 fclose($handle);
                 $handle = null;
                 if (is_file($path) && ! unlink($path)) {
@@ -63,6 +63,65 @@ final class ExportFiles
                 fclose($handle);
             }
         }
+    }
+
+    public static function namingMetadata(array $customerIds): array
+    {
+        return [
+            'Scope' => match (count($customerIds)) {
+                0 => 'ALL_CARMAKER',
+                1 => 'SINGLE',
+                default => 'MULTI_CARMAKER',
+            },
+            'Date' => now('Asia/Jakarta')->format('Ymd'),
+        ];
+    }
+
+    public static function downloadName(Collection $requests, string $path): string
+    {
+        $first = $requests->first();
+        $scope = $first->SourceReferences['ExportNaming']['Scope'] ?? null;
+        $customer = match ($scope) {
+            'ALL_CARMAKER', 'MULTI_CARMAKER' => $scope,
+            default => $requests->count() > 1 ? 'MULTI_CARMAKER' : self::customerName($first),
+        };
+        $extension = str_ends_with($path, '.zip') ? '.zip' : '.xlsx';
+
+        return self::reportName($first).'_'.$customer.'_'.self::exportDate($first).$extension;
+    }
+
+    private static function reportName(ExportRequest $request): string
+    {
+        $filters = $request->FilterParameters;
+
+        return match ($filters['ReportType'] ?? null) {
+            'MONTHLY_SUMMARY' => 'Monthly_Summary',
+            'MONTHLY' => 'Monthly_Report',
+            'NEW_PRODUCT' => 'New_Product',
+            'NEW_ORDER' => 'New_Order',
+            default => ($filters['report_period'] ?? 'weekly') === 'monthly'
+                ? 'Monthly_Report'
+                : 'Weekly_Report',
+        };
+    }
+
+    private static function customerName(ExportRequest $request): string
+    {
+        $name = strtoupper(Str::ascii((string) ($request->SourceReferences['CustomerName'] ?? '')));
+        $name = trim((string) preg_replace('/[^A-Z0-9]+/', '_', $name), '_');
+        $name = rtrim(substr($name, 0, 80), '_');
+
+        return $name === '' ? 'CARMAKER_'.$request->CarMakerId : $name;
+    }
+
+    private static function exportDate(ExportRequest $request): string
+    {
+        $date = $request->SourceReferences['ExportNaming']['Date'] ?? null;
+        if (is_string($date) && preg_match('/^\d{8}$/D', $date) === 1) {
+            return $date;
+        }
+
+        return ($request->CompletedAt ?? now('Asia/Jakarta'))->setTimezone('Asia/Jakarta')->format('Ymd');
     }
 
     public static function zip(Collection $requests): array
@@ -80,8 +139,16 @@ final class ExportFiles
                 throw new RuntimeException('Could not create export archive.');
             }
             $opened = true;
+            $date = self::exportDate($requests->first());
+            $used = [];
             foreach ($requests as $request) {
-                $entry = ($isSummary ? 'Monthly-Summary-CarMaker-' : ($isMonthly ? 'Monthly-CarMaker-' : 'CarMaker-')).$request->CarMakerId.'.xlsx';
+                $stem = self::reportName($request).'_'.self::customerName($request).'_'.$date;
+                $entry = $stem.'.xlsx';
+                $suffix = 2;
+                while (isset($used[$entry])) {
+                    $entry = $stem.'_'.($suffix++).'.xlsx';
+                }
+                $used[$entry] = true;
                 if (! $zip->addFile(self::path($request->FilePath), $entry)) {
                     throw new RuntimeException('Could not add carmaker workbook.');
                 }

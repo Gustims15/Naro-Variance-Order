@@ -13,6 +13,7 @@ enum ActivityEvent: string
     case UserRoleChanged = 'users.role';
     case UserStatusChanged = 'users.status';
     case UserPasswordChanged = 'users.password';
+    case UserDeleted = 'users.delete';
     case CarMakerCreated = 'customers.create';
     case CarMakerEdited = 'customers.edit';
     case CarMakerStatusChanged = 'customers.status';
@@ -64,6 +65,7 @@ enum ActivityEvent: string
             self::UserRoleChanged => 'Ubah role pengguna',
             self::UserStatusChanged => 'Ubah status akun',
             self::UserPasswordChanged => 'Ubah password',
+            self::UserDeleted => 'Hapus pengguna',
             self::CarMakerCreated => 'Tambah carmaker',
             self::CarMakerEdited => 'Edit carmaker',
             self::CarMakerStatusChanged => 'Ubah status carmaker',
@@ -102,6 +104,7 @@ enum ActivityEvent: string
             self::UserCreated => ['User', 'FullName', 'Role', 'IsActive'],
             self::UserEdited => ['User', 'FullName', 'NikChanged'],
             self::UserRoleChanged => ['Role'],
+            self::UserDeleted => ['User', 'FullName', 'Role', 'IsActive', 'IsDeleted'],
             self::UserStatusChanged, self::CarMakerStatusChanged => ['IsActive'],
             self::CarMakerCreated => ['CarMakerName', 'IsActive'],
             self::CarMakerEdited => ['CarMakerName'],

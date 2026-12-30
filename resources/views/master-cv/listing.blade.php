@@ -58,8 +58,30 @@
                                                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
                                             </button>
                                             <div class="action-popover" id="cv-actions-{{ $mapping->Id }}" popover>
-                                                @foreach (($active ? ['update' => 'Edit Data', 'DEACTIVATION' => 'Nonaktifkan'] : ['reactivate' => 'Aktifkan Kembali']) + ['delete' => 'Hapus Data'] as $operation => $label)
-                                                    <button type="button" data-cv-operation="{{ $operation }}">{{ $label }}</button>
+                                                @foreach (($active ? ['update' => 'Edit CV', 'DEACTIVATION' => 'Nonaktifkan'] : ['reactivate' => 'Aktifkan']) + ['delete' => 'Hapus'] as $operation => $label)
+                                                    <button type="button"
+                                                            @class(['action-popover-danger' => $operation === 'delete'])
+                                                            data-cv-operation="{{ $operation }}">
+
+                                                        <svg class="action-popover-icon"
+                                                            aria-hidden="true"
+                                                            viewBox="0 0 24 24"
+                                                            fill="none"
+                                                            stroke="currentColor"
+                                                            stroke-width="1.75">
+
+                                                            @if ($operation === 'update')
+                                                                <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z"/>
+                                                            @elseif ($operation === 'delete')
+                                                                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 3v7m4-7v7"/>
+                                                            @else
+                                                                <circle cx="12" cy="12" r="8"/>
+                                                                <path d="{{ $operation === 'DEACTIVATION' ? 'M8 12h8' : 'm8 12 3 3 5-6' }}"/>
+                                                            @endif
+                                                        </svg>
+
+                                                        {{ $label }}
+                                                    </button>
                                                 @endforeach
                                             </div>
                                         </td>

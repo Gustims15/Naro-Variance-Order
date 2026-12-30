@@ -17,9 +17,7 @@ final class ExcelReportNumbers
         if ($value === 'UNPLANNED') {
             return ($cell instanceof Cell ? $cell : $sheet->getCell($cell))->setValueExplicit($value, DataType::TYPE_STRING);
         }
-        self::validate($value);
-        $digits = ltrim(str_replace(['-', '.'], '', $value), '0');
-        if (strlen($digits) > 15) {
+        if (! self::canStream($value)) {
             if ($percent) {
                 $negative = str_starts_with($value, '-');
                 [$whole, $fraction] = array_pad(explode('.', ltrim($value, '-')), 2, '');
@@ -33,6 +31,16 @@ final class ExcelReportNumbers
         }
 
         return ($cell instanceof Cell ? $cell : $sheet->getCell($cell))->setValueExplicit($value, DataType::TYPE_NUMERIC);
+    }
+
+    public static function canStream(string $value): bool
+    {
+        if ($value === 'UNPLANNED') {
+            return false;
+        }
+        self::validate($value);
+
+        return strlen(ltrim(str_replace(['-', '.'], '', $value), '0')) <= 15;
     }
 
     public static function zero(string $value): bool
@@ -54,6 +62,34 @@ final class ExcelReportNumbers
         $scale = max(strlen($af), strlen($bf));
         $numerator = ltrim($a.str_pad($af, $scale, '0'), '0') ?: '0';
         $denominator = ltrim($b.str_pad($bf, $scale, '0'), '0') ?: '0';
+        if ($numerator === '0') {
+            return '0';
+        }
+        if (PHP_INT_SIZE >= 8 && strlen($numerator) <= 18 && strlen($denominator) <= 18
+            && (int) $denominator <= intdiv(PHP_INT_MAX, 10)) {
+            $dividend = (int) $numerator;
+            $divisor = (int) $denominator;
+            $whole = intdiv($dividend, $divisor);
+            $rest = $dividend % $divisor;
+            $digits = 0;
+            for ($i = 0; $i < 12; $i++) {
+                $rest *= 10;
+                $digits = $digits * 10 + intdiv($rest, $divisor);
+                $rest %= $divisor;
+            }
+            if ($rest * 2 >= $divisor) {
+                $digits++;
+                if ($digits === 1000000000000) {
+                    $whole++;
+                    $digits = 0;
+                }
+            }
+            $fraction = rtrim(str_pad((string) $digits, 12, '0', STR_PAD_LEFT), '0');
+            $value = (string) $whole.($fraction === '' ? '' : '.'.$fraction);
+            $negative = str_starts_with($delta, '-') !== str_starts_with($forecast, '-');
+
+            return $negative && $value !== '0' ? '-'.$value : $value;
+        }
         $remainder = '0';
         $quotient = '';
         foreach (str_split($numerator.str_repeat('0', 13)) as $digit) {

@@ -8,6 +8,8 @@ use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
 use App\Support\Monthly\MonthlyExcelReportGenerator;
+use App\Support\Monthly\MonthlyReportFilter;
+use App\Support\Monthly\MonthlySummaryCv;
 use App\Support\Monthly\MonthlySummaryExcelReportGenerator;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Bus\Queueable;
@@ -105,7 +107,7 @@ final class GenerateExportBatch implements ShouldQueue
                     $row = ExportRequest::query()->lockForUpdate()->findOrFail($id);
                     $row->forceFill(['SourceReferences' => [...$row->SourceReferences, 'WorkToken' => $token, 'WorkbookProgressStage' => 0],
                         'Status' => $target === null ? 'COMPLETED' : 'PROCESSING',
-                        'StartedAt' => $row->StartedAt ?? now('UTC'), 'ErrorMessage' => null])->saveOrFail();
+                        'StartedAt' => $row->StartedAt ?? now('Asia/Jakarta'), 'ErrorMessage' => null])->saveOrFail();
                 });
             });
 
@@ -125,8 +127,13 @@ final class GenerateExportBatch implements ShouldQueue
                         throw new ExportRejected('Monthly export has no pinned snapshot versions.');
                     }
                     $monthlyFilters['snapshot_version_ids'] = $snapshotVersionIds;
+                    if (MonthlyReportFilter::summaryUsesCv($monthlyFilters)) {
+                        $monthlyFilters['snapshot_cv_bindings'] = MonthlySummaryCv::bindings($target->SourceReferences['Snapshots']);
+                    }
                     if (($monthlyFilters['ReportType'] ?? 'MONTHLY') === 'MONTHLY_SUMMARY') {
-                        $artifact = app(MonthlySummaryExcelReportGenerator::class)->generate($actor, $monthlyFilters, $progress);
+                        $artifact = app(MonthlySummaryExcelReportGenerator::class)->generate(
+                            $actor, $monthlyFilters, $progress, MonthlySummaryWorkbookAssembler::sheetTitle($target),
+                        );
                     } else {
                         $artifact = $monthlyGenerator->generate($actor, $monthlyFilters, $progress);
                     }
@@ -136,16 +143,24 @@ final class GenerateExportBatch implements ShouldQueue
                 $unpublished = $artifact['FilePath'];
             } else {
                 $timing['request_id'] = $first->Id;
-                $timing['stage'] = $requests->count() > 1 ? 'save_zip' : 'reuse_xlsx';
-                $zipStarted = hrtime(true);
+                $multiple = $requests->count() > 1;
+                $mergeSummary = $multiple && ($first->FilterParameters['ReportType'] ?? null) === 'MONTHLY_SUMMARY';
+                $timing['stage'] = $mergeSummary ? 'merge_summary_xlsx' : ($multiple ? 'save_zip' : 'reuse_xlsx');
+                $assemblyStarted = hrtime(true);
                 try {
-                    $artifact = $requests->count() === 1
-                        ? ['FilePath' => $first->FilePath, 'FileName' => $first->FileName, 'FileSize' => $first->FileSize]
-                        : ExportFiles::zip($requests);
+                    $artifact = match (true) {
+                        ! $multiple => ['FilePath' => $first->FilePath, 'FileName' => $first->FileName, 'FileSize' => $first->FileSize],
+                        $mergeSummary => MonthlySummaryWorkbookAssembler::merge($requests),
+                        default => ExportFiles::zip($requests),
+                    };
                 } finally {
-                    $timing['save_zip_ms'] = $requests->count() > 1 ? round((hrtime(true) - $zipStarted) / 1_000_000, 3) : 0;
+                    $assemblyMs = round((hrtime(true) - $assemblyStarted) / 1e6, 3);
+                    $timing['save_zip_ms'] = $multiple && ! $mergeSummary ? $assemblyMs : 0;
+                    if ($mergeSummary) {
+                        $timing['merge_summary_xlsx_ms'] = $assemblyMs;
+                    }
                 }
-                $unpublished = $requests->count() > 1 ? $artifact['FilePath'] : null;
+                $unpublished = $multiple ? $artifact['FilePath'] : null;
             }
 
             $timing['stage'] = 'publication';
@@ -160,16 +175,15 @@ final class GenerateExportBatch implements ShouldQueue
                 }
                 $audit->runWithContext(new AuditContext($actor->User), function () use ($audit, $actor, $row, $target, $artifact, $requests, $started): void {
                     if ($target !== null) {
-                        $row->forceFill(['Status' => 'COMPLETED', 'CompletedAt' => now('UTC'),
+                        $row->forceFill(['Status' => 'COMPLETED', 'CompletedAt' => now('Asia/Jakarta'),
                             'ProcessingTimeMs' => (int) ((hrtime(true) - $started) / 1_000_000),
                             'FilePath' => $artifact['FilePath'], 'FileName' => $artifact['FileName'], 'FileSize' => $artifact['FileSize'],
                         ])->saveOrFail();
                         self::enqueue($this->batchId, $this->actorId);
                     } else {
                         $row->forceFill(['SourceReferences' => [...$row->SourceReferences, 'BatchArtifact' => $artifact]])->saveOrFail();
-                        $expires = now('UTC')->addMinutes(ExportQueue::DOWNLOAD_RETENTION_MINUTES);
+                        $expires = now('Asia/Jakarta')->addMinutes(ExportQueue::DOWNLOAD_RETENTION_MINUTES);
                         foreach ($requests as $request) {
-                            // Do not save the stale first model's JSON after adding BatchArtifact.
                             ExportRequest::query()->whereKey($request->Id)->update($audit->updateAttributes($audit->requireContext(), ['ExpiredAt' => $expires]));
                         }
                         $audit->record(ActivityEvent::ExportCompleted, $actor, $row->Id,
@@ -215,10 +229,6 @@ final class GenerateExportBatch implements ShouldQueue
         }
     }
 
-    /**
-     * Record only completed milestones, never per cell or per row.
-     * Progress is informational; publication and existing retry rules stay authoritative.
-     */
     private function publishProgress(AuditService $audit, User $actor, int $id, string $token, int $stage): void
     {
         if ($stage < 1 || $stage > 3) {
@@ -240,7 +250,6 @@ final class GenerateExportBatch implements ShouldQueue
                 });
             });
         } catch (Throwable $exception) {
-            // A transient progress write must not fail an otherwise valid report.
             Log::warning('Export progress update failed.', [
                 'batch_id' => $this->batchId, 'request_id' => $id, 'stage' => $stage,
                 'type' => $exception::class,
@@ -269,7 +278,7 @@ final class GenerateExportBatch implements ShouldQueue
                 $audit->runWithContext(new AuditContext($first->RegisterUser), function () use ($audit, $rows, $first, $message): void {
                     foreach ($rows as $row) {
                         if ($row->Status !== 'COMPLETED' || $row->Id === $first->Id) {
-                            $row->forceFill(['Status' => 'FAILED', 'CompletedAt' => now('UTC'),
+                            $row->forceFill(['Status' => 'FAILED', 'CompletedAt' => now('Asia/Jakarta'),
                                 'ErrorMessage' => $message])->saveOrFail();
                         }
                     }

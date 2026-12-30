@@ -46,10 +46,10 @@ final class CalculateVariance implements ShouldQueue
                         return;
                     }
                     $start = hrtime(true);
-                    $run->forceFill(['Status' => 'PROCESSING', 'StartedAt' => now('UTC')])->save();
+                    $run->forceFill(['Status' => 'PROCESSING', 'StartedAt' => now('Asia/Jakarta')])->save();
                     $engine->calculate($run);
                     $run->forceFill([
-                        'Status' => 'COMPLETED', 'CompletedAt' => now('UTC'),
+                        'Status' => 'COMPLETED', 'CompletedAt' => now('Asia/Jakarta'),
                         'ProcessingTimeMs' => (int) ((hrtime(true) - $start) / 1_000_000), 'ErrorMessage' => null,
                     ])->save();
                     $audit->record(ActivityEvent::VarianceCalculated, $actor, $run->Id);
@@ -71,7 +71,7 @@ final class CalculateVariance implements ShouldQueue
             }
             $audit = app(AuditService::class);
             $audit->runWithContext(new AuditContext($run->RegisterUser), function () use ($run, $audit): void {
-                $run->forceFill(['Status' => 'FAILED', 'IsCurrent' => false, 'CompletedAt' => now('UTC'),
+                $run->forceFill(['Status' => 'FAILED', 'IsCurrent' => false, 'CompletedAt' => now('Asia/Jakarta'),
                     'ErrorMessage' => 'Calculation failed after queue retries.'])->save();
                 $audit->record(ActivityEvent::VarianceFailed, User::query()->find($this->actorId), $run->Id);
             });

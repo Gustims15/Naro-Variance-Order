@@ -9,9 +9,9 @@
             <p data-cv-fetch-error class="carmaker-alert" role="alert" hidden></p>
             <div class="field">
                 <label for="cvExcelFile">Pilih file Excel</label>
-                <input type="file" class="form-control" id="cvExcelFile" name="file" accept=".xlsx,.xls"
+                <input type="file" class="form-control" id="cvExcelFile" name="file" accept=".xls,.xlsx,.xlsm"
                        aria-describedby="cvExcelRequirements cvExcelStatus" data-max-bytes="{{ $uploadLimit }}" required>
-                <p class="form-note" id="cvExcelRequirements">XLS dan XLSX, maksimal {{ number_format($uploadLimit / 1048576, 1, ',', '.') }} MiB dan 25.000 baris data. Kolom Product No. dan CV mendukung Text, Number, dan hasil formula terakhir yang tersimpan.</p>
+                <p class="form-note" id="cvExcelRequirements">XLS, XLSX, dan XLSM, maksimal 2 MB dan 25.000 baris data.</p>
                 <div class="cv-selected-file" hidden>
                     <span id="cvExcelStatus" role="status"></span>
                     <button type="button" class="btn btn-secondary" data-cv-replace-file>Ganti File</button>

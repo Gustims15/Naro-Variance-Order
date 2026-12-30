@@ -1,3 +1,5 @@
+import { validCvUploadFile } from '../components/cv-upload-file';
+
 export function initMasterCvPage() {
     const page = document.getElementById('masterCvPage');
     if (!page) return;
@@ -63,8 +65,8 @@ function initCvWorkflow(page, manualModal) {
     function showFile() {
         if (!upload) return;
         const file = upload.files[0];
-        const valid = !file || (/\.xlsx?$/i.test(file.name) && file.size <= Number(upload.dataset.maxBytes));
-        upload.setCustomValidity(valid ? '' : 'Pilih XLSX atau XLS sesuai batas ukuran pada form.');
+        const valid = validCvUploadFile(file, Number(upload.dataset.maxBytes));
+        upload.setCustomValidity(valid ? '' : 'Pilih XLS, XLSX, atau XLSM sesuai batas ukuran pada form.');
         fileStatus.closest('.cv-selected-file').hidden = !file;
         fileStatus.textContent = file
             ? file.name + ' (' + new Intl.NumberFormat('id-ID', { style: 'unit', unit: 'byte' }).format(file.size) + ')'

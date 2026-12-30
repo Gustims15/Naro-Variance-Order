@@ -6,8 +6,8 @@ namespace App\Support\CarModels;
 
 use App\Enums\ActivityEvent;
 use App\Enums\Permission;
-use App\Models\CarModel;
 use App\Models\CarMaker;
+use App\Models\CarModel;
 use App\Models\User;
 use App\Support\Audit\AuditContext;
 use App\Support\Audit\AuditService;
@@ -23,9 +23,6 @@ final class CarModelRegistration
     ) {}
 
     /**
-     * Resolve existing CarLanes or register new CarLanes
-     * within the selected CarMaker scope.
-     *
      * @param  array<array-key, mixed>  $carModelNames
      * @return list<array{
      *     CarModelName: string,

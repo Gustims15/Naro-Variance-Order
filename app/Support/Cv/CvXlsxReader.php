@@ -9,9 +9,20 @@ use PhpOffice\PhpSpreadsheet\RichText\RichText;
 use PhpOffice\PhpSpreadsheet\Shared\StringHelper;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use SimpleXMLElement;
+use ZipArchive;
 
 final class CvXlsxReader extends Xlsx
 {
+    // XLSM uses the XLSX reader. Import worksheet data without loading VBA payloads.
+    protected function getFromZipArchive(ZipArchive $archive, string $fileName = ''): string
+    {
+        if (in_array(strtolower(ltrim($fileName, '/')), ['xl/vbaproject.bin', 'xl/vbaprojectsignature.bin'], true)) {
+            return '';
+        }
+
+        return parent::getFromZipArchive($archive, $fileName);
+    }
+
     /** @var array<string, string> */
     public array $identifierErrors = [];
 

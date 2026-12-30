@@ -1,4 +1,3 @@
-// TIME CHART values include the year, even when Excel displays only the month.
 export function summaryRangeOptions(items, previousStart = '', previousEnd = '') {
     const unique = [...new Map(items
         .filter(item => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(item.id)))

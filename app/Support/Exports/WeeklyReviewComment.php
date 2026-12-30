@@ -2,7 +2,6 @@
 
 namespace App\Support\Exports;
 
-/** Presentation-only marker from the Weekly workbook query. */
 final class WeeklyReviewComment
 {
     public const string PERIOD_ONLY_REASON = 'PERIOD_CHANGE_ONLY';

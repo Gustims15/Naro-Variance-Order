@@ -143,6 +143,7 @@ final class VarianceCalculation
                 WHERE r.VarianceRunId = @run AND r.ReviewReason IS NULL;
 
                 UPDATE r SET
+                    UpdateDate = GETDATE(), UpdateUser = @actor, UpdatePc = @pc,
                     PreviousTotalQty = CASE WHEN r.Classification = 'NEW_ORDER' THEN 0
                         WHEN totals.Periods > 0 AND totals.OldCount = totals.Periods AND totals.OldMissing = 0 THEN totals.OldQty END,
                     LatestTotalQty = CASE WHEN totals.Periods > 0 AND totals.NewCount = totals.Periods AND totals.NewMissing = 0 THEN totals.NewQty END,
@@ -178,7 +179,7 @@ final class VarianceCalculation
                 ) totals
                 WHERE r.VarianceRunId = @run;
                 SQL, [$run->PreviousVersionId, $run->LatestVersionId, $run->Id,
-                $context->verifiedActor, $context->verifiedDevice, $context->timestamp->format('Y-m-d\TH:i:s.v')]);
+                $context->verifiedActor, $context->verifiedDevice, $context->writeTimestamp()->format('Y-m-d\TH:i:s.v')]);
         } finally {
             DB::statement('DROP TABLE IF EXISTS #VariancePeriodMatches, #VariancePairs, #VarianceGroups, #VarianceSource, #VarianceProducts');
         }

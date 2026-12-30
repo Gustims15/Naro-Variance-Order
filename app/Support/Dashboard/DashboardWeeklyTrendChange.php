@@ -4,7 +4,6 @@ namespace App\Support\Dashboard;
 
 use DateTimeImmutable;
 
-/** Week-on-week change in the same Qty series displayed by Order Trend. */
 final class DashboardWeeklyTrendChange
 {
     public static function fromTrend(array $history, ?array $previous = null): array
@@ -39,7 +38,6 @@ final class DashboardWeeklyTrendChange
                 return (int) $current['time_chart_week'] === (int) $previous['time_chart_week'] + 1;
             }
 
-            // Only W1 may use a verified outside-month calendar week.
             return (int) $current['time_chart_week'] === 1 && ($previous['week'] ?? false) === true
                 && (new DateTimeImmutable($previous['date']))->modify('monday this week')->modify('+7 days')->format('Y-m-d')
                     === (new DateTimeImmutable($current['date']))->modify('monday this week')->format('Y-m-d');

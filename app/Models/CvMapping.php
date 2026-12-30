@@ -35,7 +35,8 @@ class CvMapping extends Model
         return Attribute::make(set: CvIdentifier::productNo(...));
     }
 
-    /** @param Builder<self> $query
+    /**
+     * @param  Builder<self>  $query
      * @return Builder<self>
      */
     public function scopeAtVersion(Builder $query, int $versionNumber): Builder

@@ -206,7 +206,7 @@
                                                 <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                                                     <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z"/>
                                                 </svg>
-                                                Edit
+                                                Edit CarMaker
                                             </button>
 
                                             <button type="button"

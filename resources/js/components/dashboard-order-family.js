@@ -21,7 +21,6 @@ export function familySegments(items, total) {
     });
 }
 
-// Filled annular slices give each family its own precise pointer hit area.
 export function familySlicePath(offset, share) {
     const cx = 120, cy = 120, outer = 108, inner = 67;
     const point = (r, turns) => {
@@ -62,7 +61,6 @@ export function renderOrderFamily(container, context, data) {
     const segments = familySegments(data.items, total);
     const layout = html('div', 'dashboard-family-layout');
     const stage = html('div', 'dashboard-family-stage');
-    // The visible legend buttons provide an equivalent keyboard-accessible interaction.
     const svg = node('svg', {viewBox: '0 0 240 240', 'aria-hidden': 'true', class: 'dashboard-family-svg'});
     const center = html('div', 'dashboard-family-center');
     center.setAttribute('aria-hidden', 'true');
@@ -98,7 +96,6 @@ export function renderOrderFamily(container, context, data) {
     }
     function toggle(index) {
         if (selected === index) {
-            // Also clear hover/focus so a second click immediately shows the total.
             reset();
         } else {
             selected = index;
@@ -109,13 +106,11 @@ export function renderOrderFamily(container, context, data) {
         element.addEventListener('pointerenter', event => {
             if (event.pointerType === 'touch') return;
             hovered = index;
-            // A mouse preview must not restore a previous pinned selection.
             selected = null;
             focused = null;
             update();
         });
         element.addEventListener('pointerleave', event => {
-            // Touch has no persistent hover; allow a tap to remain visible.
             if (event.pointerType === 'touch') return;
             if (hovered === index) hovered = null;
             if (selected === index) selected = null;
@@ -163,7 +158,6 @@ export function renderOrderFamily(container, context, data) {
             update();
         });
     }
-    // Clicking the donut hole or a blank part of the card returns to Total Qty.
     layout.addEventListener('click', reset);
     layout.addEventListener('pointerleave', event => {
         if (event.pointerType !== 'touch') reset();

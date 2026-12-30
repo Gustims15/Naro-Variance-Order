@@ -1,5 +1,3 @@
-// Imported order header uses month/day (e.g. 10/19), without year.
-// Retain ISO date values in the API; format only at presentation time.
 export function importDateLabels(dates, missing = false) {
     const values = [...new Set(dates || [])].sort().map(date => {
         const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);

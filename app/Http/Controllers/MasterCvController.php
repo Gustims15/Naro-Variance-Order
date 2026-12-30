@@ -11,6 +11,7 @@ use App\Support\Audit\AuditService;
 use App\Support\Cv\CvChangeSet;
 use App\Support\Cv\CvPreview;
 use App\Support\Cv\CvPreviewChanged;
+use App\Support\Cv\CvUploadFile;
 use App\Support\Cv\CvWorkbookLayout;
 use App\Support\Cv\CvWorkbookReader;
 use App\Support\Cv\CvWorkflowStage;
@@ -23,7 +24,6 @@ use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\File;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use InvalidArgumentException;
@@ -57,7 +57,7 @@ class MasterCvController extends Controller
         $available = $this->readEnabled();
         $canManage = $this->writesEnabled() && $request->user()->can(Permission::ManageMasterCv->value);
         $canImport = $this->writesEnabled() && $request->user()->can(Permission::ImportCv->value);
-        $uploadLimit = min(8 * 1024 * 1024, UploadedFile::getMaxFilesize());
+        $uploadLimit = min(CvUploadFile::MAX_BYTES, UploadedFile::getMaxFilesize());
 
         $mappings = null;
         $pageUrl = null;
@@ -165,14 +165,14 @@ class MasterCvController extends Controller
     private function stageUpload(Request $request): JsonResponse
     {
         $input = $request->validate([
-            'file' => ['required', File::types(['xlsx', 'xls'])->max(8192), 'extensions:xlsx,xls'],
+            'file' => CvUploadFile::rules(),
         ], [
             'file.required' => 'Pilih file Excel yang akan diimpor.',
             'file.file' => 'Pilih file Excel yang dapat dibuka, lalu unggah ulang.',
             'file.uploaded' => 'File gagal diunggah. Periksa batas ukuran unggahan lalu coba lagi.',
-            'file.mimes' => 'Simpan file dalam format XLSX atau XLS lalu unggah ulang.',
-            'file.extensions' => 'Pilih file dengan ekstensi .xlsx atau .xls.',
-            'file.max' => 'Pilih file Excel dengan ukuran paling besar 8 MiB.',
+            'file.mimes' => 'Simpan file dalam format XLS, XLSX, atau XLSM lalu unggah ulang.',
+            'file.extensions' => 'Pilih file dengan ekstensi .xls, .xlsx, atau .xlsm.',
+            'file.max' => 'Pilih file Excel dengan ukuran maksimal 2 MB.',
         ]);
         $file = $input['file'];
         $filename = basename(str_replace('\\', '/', $file->getClientOriginalName()));

@@ -7,7 +7,6 @@ use Illuminate\Support\Facades\DB;
 
 final class MonthlySummaryOptions
 {
-    /** Discover eligible worksheets without joining products to every order period. */
     public static function worksheets(array $filters): Builder
     {
         $query = DB::table('dbo.SnapshotWorksheets as worksheet')

@@ -1,10 +1,9 @@
 import { createExportMultiPicker } from '../components/export-multi-picker';
-import { firstOccurrenceType, weeklyProductMode, weeklyScopePayload, requiresCvOptions } from '../components/export-report-policy';
+import { firstOccurrenceType, weeklyProductMode, weeklyScopePayload, requiresCvOptions, optionalCvMode, summaryCvPayload } from '../components/export-report-policy';
 import { summaryRangeOptions } from '../components/monthly-summary-range';
 import { downloadStatus } from '../components/export-download-status';
 import { createExportOptionsCache, exportOptionsUrl, exportPeriodReady, canResetExportState } from '../components/export-options-cache';
 
-// The server reports completed stages; the animation never advances the number.
 function progressPresentation(data) {
     const ready = data.status === 'COMPLETED';
     const failed = ['FAILED', 'CANCELLED', 'EXPIRED'].includes(data.status);
@@ -49,17 +48,18 @@ export function initDashboardExport(page, getExportContext) {
     const month = get('exportTimeChartMonth');
     const summaryStart = get('exportSummaryStart');
     const summaryEnd = get('exportSummaryEnd');
+    const summaryGrouping = get('exportSummaryGrouping');
     let summaryPeriods = [];
     const cv = createExportMultiPicker(get('exportCvPicker'), () => busyState(), {
         entity: 'CV', emptyMeansAll: false,
         onOpen: () => {
-            if (reportPeriod() === 'monthly' && optionsReady && !cvOptionsReady) {
+            if (optionalCv() && optionsReady && !cvOptionsReady) {
                 refreshCvOptions(true);
             }
         },
     });
     const family = createExportMultiPicker(get('exportFamilyPicker'), () => {
-        if (isMonthly() && !isSummary()) {
+        if (optionalCv()) {
             prepareMonthlyCv().catch(error => message(error.message));
         } else {
             if (mode() === 'cv') refreshCvOptions().catch(error => message(error.message));
@@ -92,6 +92,7 @@ export function initDashboardExport(page, getExportContext) {
     let previousReportPeriod = reportPeriod();
     const isSummary = () => reportPeriod() === 'monthly_summary';
     const isMonthly = () => reportPeriod() !== 'weekly';
+    const optionalCv = () => optionalCvMode(reportPeriod(), summaryGrouping.value);
     const mode = () => weeklyProductMode(selectedReport(), form.elements.export_mode.value);
     const pasted = () => form.elements.product_selection.value === 'paste';
     const carmakerIds = () => carmaker.ids();
@@ -165,6 +166,7 @@ export function initDashboardExport(page, getExportContext) {
         return { period: reportPeriod(), customers: carmakerIds(),
             models: modelIds(), start: start.value, end: end.value, year: year.value, month: month.value,
             summaryStart: summaryStart.value, summaryEnd: summaryEnd.value, families: family.ids(),
+            summaryGrouping: summaryGrouping.value,
             search: get('exportProductSearch').value.trim() };
     }
     function url(kind, after = null) {
@@ -186,7 +188,7 @@ export function initDashboardExport(page, getExportContext) {
             get(id).hidden = !enabled;
             get(id).disabled = !enabled;
         }
-        const showCv = reportPeriod() === 'monthly' || mode() === 'cv';
+        const showCv = optionalCv() || mode() === 'cv';
         get('exportCvMode').hidden = !showCv;
         get('exportCvMode').disabled = !showCv;
         get('weeklyPeriodFilters').hidden = !weekly;
@@ -199,6 +201,8 @@ export function initDashboardExport(page, getExportContext) {
         get('monthlyPeriodFilters').disabled = weekly || isSummary();
         get('summaryPeriodFilters').hidden = !isSummary();
         get('summaryPeriodFilters').disabled = !isSummary();
+        get('summaryGroupingFilters').hidden = !isSummary();
+        get('summaryGroupingFilters').disabled = !isSummary();
         if (showCv) get('exportCvTitle').textContent = isMonthly() ? 'CV (opsional)' : 'Berdasarkan CV';
         if (!showCv) cv.close();
         busyState();
@@ -210,13 +214,13 @@ export function initDashboardExport(page, getExportContext) {
         get('exportInputs').disabled = locked || Boolean(downloadMonitor);
         if (locked) { carmaker.close(); cv.close(); family.close(); }
         const periodReady = exportPeriodReady(optionContext());
-        const needsCvOptions = requiresCvOptions(reportPeriod(), mode(), cv.ids().length);
+        const needsCvOptions = requiresCvOptions(reportPeriod(), mode(), cv.ids().length, summaryGrouping.value);
         submit.disabled = locked || Boolean(downloadMonitor) || !optionsReady || !periodReady
             || (needsCvOptions && !cvOptionsReady);
         form.setAttribute('aria-busy', String(locked));
     }
     async function refreshCvOptions(keepOpen = false) {
-        if (reportPeriod() !== 'monthly' && mode() !== 'cv') return false;
+        if (!optionalCv() && mode() !== 'cv') return false;
         cvController?.abort();
         cvController = new AbortController();
         const controller = cvController;
@@ -229,7 +233,7 @@ export function initDashboardExport(page, getExportContext) {
             const data = await options('cvs', controller.signal);
             if (controller.signal.aborted || controller !== cvController) return false;
             cv.setOptions(data.data);
-            cv.setDisabled(data.data.length === 0 && reportPeriod() !== 'monthly');
+            cv.setDisabled(data.data.length === 0 && !optionalCv());
             get('exportCvEmpty').textContent = data.data.length
                 ? 'CV mengikuti data masing-masing snapshot.'
                 : 'Tidak ada CV sesuai filter.';
@@ -239,7 +243,7 @@ export function initDashboardExport(page, getExportContext) {
             return true;
         } catch (error) {
             if (error.name === 'AbortError' || controller.signal.aborted || controller !== cvController) return false;
-            cv.setDisabled(reportPeriod() !== 'monthly' || cv.ids().length > 0);
+            cv.setDisabled(!optionalCv() || cv.ids().length > 0);
             cvOptionsReady = false;
             cv.setStatus('Gagal memuat CV. Buka kembali daftar untuk mencoba lagi.');
             get('exportCvEmpty').textContent = 'Daftar CV gagal dimuat. Pilih ulang filter atau coba kembali.';
@@ -251,8 +255,7 @@ export function initDashboardExport(page, getExportContext) {
     async function prepareMonthlyCv() {
         cvController?.abort();
         cvOptionsReady = false;
-        // A selected CV must still be validated in the new scope. Otherwise
-        // the optional list is fetched only when the user actually opens it.
+
         if (cv.ids().length) return refreshCvOptions();
         cv.setOptions([]);
         cv.setDisabled(false);
@@ -299,7 +302,7 @@ export function initDashboardExport(page, getExportContext) {
             if (controller.signal.aborted || controller !== scopeController) return false;
             family.setOptions(data.data);
             family.setDisabled(data.data.length === 0);
-            if (!isSummary() && (!await prepareMonthlyCv() || controller !== scopeController)) return false;
+            if (optionalCv() && (!await prepareMonthlyCv() || controller !== scopeController)) return false;
             return true;
         } catch (error) {
             if (error.name === 'AbortError') return false;
@@ -537,7 +540,6 @@ export function initDashboardExport(page, getExportContext) {
         try {
             if (data.status === 'COMPLETED') download(batch);
         } finally {
-            // A terminal report must release the lock even if download setup fails.
             if (terminal) {
                 batch = requestKey = null;
                 persist();
@@ -601,12 +603,10 @@ export function initDashboardExport(page, getExportContext) {
                 batch = data.batch_id; persist(); display(data);
             } catch (error) { if (error.status !== 404) message(error.message); }
         }
-        // Dashboard attaches this handler before the shared modal opener.
         if (batch) queueMicrotask(poll);
     });
     model.addEventListener('change', () => { scopeChanged(false); });
     [start, end].forEach(input => input.addEventListener('change', () => {
-        // Existing manually selected Product Nos remain selected across period edits.
         scopeChanged(true, true);
     }));
     year.addEventListener('change', () => {
@@ -640,6 +640,13 @@ export function initDashboardExport(page, getExportContext) {
         summarySelectionChanged();
     });
     summaryEnd.addEventListener('change', summarySelectionChanged);
+    summaryGrouping.addEventListener('change', () => {
+        cvController?.abort();
+        cv.setOptions([]);
+        cvOptionsReady = false;
+        modeChanged();
+        summarySelectionChanged();
+    });
     form.addEventListener('change', event => {
         if (event.target.matches('[name="report_period"]')) {
             resetFinishedExport();
@@ -752,7 +759,6 @@ export function initDashboardExport(page, getExportContext) {
         progressCaption.textContent = 'Menunggu konfirmasi pengiriman';
         message('');
         busyState();
-        // Native streaming avoids buffering an entire XLSX/ZIP into a browser Blob.
         if (!downloadFrame) {
             downloadFrame = document.createElement('iframe');
             downloadFrame.name = `export-download-${crypto.randomUUID()}`;
@@ -791,7 +797,7 @@ export function initDashboardExport(page, getExportContext) {
             ? { report_period: 'monthly_summary', report_type: 'MONTHLY_SUMMARY',
                 start_period: summaryStart.value, end_period: summaryEnd.value,
                 customer_ids: carmakerIds(), model_ids: modelIds(),
-                families: family.ids() }
+                families: family.ids(), ...summaryCvPayload(summaryGrouping.value, cv.ids()) }
             : isMonthly()
             ? { report_period: 'monthly', report_type: 'MONTHLY', time_chart_year: Number(year.value),
                 time_chart_month: Number(month.value), customer_ids: carmakerIds(), model_ids: modelIds(),
@@ -802,7 +808,6 @@ export function initDashboardExport(page, getExportContext) {
         if (mode() !== null) {
             Object.assign(payload, weeklyScopePayload(selectedReport(), mode(), pasted() ? codes : [...selected], cv.ids()));
         }
-        // Optional CV lookup must not update the export message during submission.
         if (reportPeriod() === 'monthly' && !cv.ids().length) cvController?.abort();
         retryBatch = null; retryDownload.hidden = true;
         requestKey = crypto.randomUUID();
@@ -822,8 +827,6 @@ export function initDashboardExport(page, getExportContext) {
     });
     modal.addEventListener('close', () => {
         clearTimeout(pollTimer); carmaker.close(); cv.close(); family.close();
-        // Closing the dialog must not cancel a stream or its confirmation monitor.
-        // Completed/failed UI state is dismissed only when there is no unresolved work.
         if (!resetFinishedExport() && batch && !terminal) queueMicrotask(poll);
         busyState();
     });

@@ -102,13 +102,23 @@
                                             </svg>
                                         </button>
                                         <div class="action-popover" id="user-actions-{{ $account->Id }}" popover>
-                                            <button type="button" data-open-modal="editUserModal{{ $account->Id }}">Edit</button>
+                                            <button type="button" data-open-modal="editUserModal{{ $account->Id }}">
+                                                <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                    <path d="m14 5 5 5M4 20l5-1L20 8l-4-4L5 15z"/>
+                                                </svg>
+                                                Edit Pengguna
+                                            </button>
                                             @unless ($account->is(auth()->user()))
                                                 <form method="POST" action="{{ route('users.status', $account) }}" data-user-submit>
                                                     @csrf
                                                     @method('PATCH')
                                                     <input type="hidden" name="is_active" value="{{ $account->IsActive ? '0' : '1' }}">
                                                     <button type="submit" @class(['action-popover-danger' => $account->IsActive])>
+                                                        <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                            <circle cx="9" cy="7" r="4"/>
+                                                            <path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>
+                                                            <path d="{{ $account->IsActive ? 'm17 8 5 5m0-5-5 5' : 'm16 11 2 2 4-5' }}"/>
+                                                        </svg>
                                                         {{ $account->IsActive ? 'Nonaktifkan' : 'Aktifkan' }}
                                                     </button>
                                                 </form>
@@ -116,6 +126,16 @@
                                             @can('resetPassword', $account)
                                                 @include('users.reset-password-trigger')
                                             @endcan
+                                            @unless ($account->is(auth()->user()))
+                                                @can('deactivate', $account)
+                                                    <button type="button" class="action-popover-danger" data-open-modal="deleteUserModal{{ $account->Id }}">
+                                                        <svg class="action-popover-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                                                            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 3v7m4-7v7"/>
+                                                        </svg>
+                                                        Hapus
+                                                    </button>
+                                                @endcan
+                                            @endunless
                                         </div>
                                     @endcan
                                 </td>
@@ -179,6 +199,11 @@
     @foreach ($accounts as $account)
         @can('update', $account)
             @include('users.edit-modal')
+            @unless ($account->is(auth()->user()))
+                @can('deactivate', $account)
+                    @include('users.delete-modal')
+                @endcan
+            @endunless
         @endcan
     @endforeach
 

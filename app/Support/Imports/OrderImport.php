@@ -62,7 +62,6 @@ final class OrderImport
         }
 
         try {
-            // Pure workbook computations do not need the CarMaker row lock.
             $normalizedHash = $this->normalizedHash($data['sheets']);
             $counts = $this->counts($data);
             $errors = 0;
@@ -101,7 +100,7 @@ final class OrderImport
                         'SnapshotDate' => $date, 'Status' => $errors === 0 ? 'READY' : 'FAILED',
                         'TotalWorksheets' => $preview['counts']['Worksheets'], 'TotalCarModels' => $preview['counts']['Worksheets'],
                         'TotalProducts' => $preview['counts']['Products'], 'TotalWarnings' => $warnings, 'TotalErrors' => $errors,
-                        'ExpiredAt' => now('UTC')->addHours(24),
+                        'ExpiredAt' => now('Asia/Jakarta')->addHours(24),
                     ])->save();
                     $maxValidationRows = $preview['issues'] === []
                         ? 0
@@ -166,7 +165,7 @@ final class OrderImport
                 $batch->forceFill([
                     'Status' => 'QUEUED', 'ActualUntilDate' => $actual,
                     'RevisionReason' => $batch->ImportType === 'REVISION' ? trim($reason) : null,
-                    'WarningsConfirmedAt' => $hasWarnings ? now('UTC') : null,
+                    'WarningsConfirmedAt' => $hasWarnings ? now('Asia/Jakarta') : null,
                 ])->save();
             });
             $job->submit();
@@ -370,7 +369,6 @@ final class OrderImport
             $this->persistSheet($version->Id, $models[$order]['CarModelId'], $order + 1, $sheet, $actor);
         }
 
-        // The snapshot, completion state, invalidation and queue tickets commit together.
         $batch->forceFill(['Status' => 'COMPLETED'])->save();
         app(VarianceScheduling::class)->changed($snapshot->Id, $actor);
 
@@ -381,7 +379,7 @@ final class OrderImport
     {
         DB::transaction(function () use ($actor): void {
             $expired = ImportBatch::query()->where('UserId', $actor->Id)->where('Status', 'READY')
-                ->where('ExpiredAt', '<=', now('UTC'))->lockForUpdate()->orderBy('Id')->limit(10)->get();
+                ->where('ExpiredAt', '<=', now('Asia/Jakarta'))->lockForUpdate()->orderBy('Id')->limit(10)->get();
             foreach ($expired as $batch) {
                 $this->audit->runWithContext(new AuditContext($actor->User), function () use ($batch): void {
                     $batch->forceFill(['Status' => 'EXPIRED'])->save();
@@ -529,10 +527,6 @@ final class OrderImport
                 hash_update($hash, ',');
             }
             $firstSheet = false;
-
-            // Keep the historical content-fingerprint format: before CarLane, model
-            // was the normalized worksheet title. Product metadata already includes
-            // CARNAME. A renamed sheet is still a source revision, not a new CarLane.
             $sourceName = CarModelName::normalize($sheet['name']);
             hash_update($hash, '['.json_encode($sourceName, JSON_THROW_ON_ERROR).',[');
             $firstPeriod = true;

@@ -60,7 +60,7 @@ class SessionController extends Controller
             return $this->throttled($request, $nik, RateLimiter::availableIn($credentialKey));
         }
 
-        if (! Auth::guard('web')->attempt(['Nik' => $nik, 'IsActive' => true, 'password' => $credentials['password']])) {
+        if (! Auth::guard('web')->attempt(['Nik' => $nik, 'IsActive' => true, 'IsDeleted' => false, 'password' => $credentials['password']])) {
             RateLimiter::hit($credentialKey, $seconds);
             RateLimiter::hit($ipKey, $seconds);
 

@@ -20,8 +20,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private bool $pendingWrites = false;
 
-    // The XLSX writer scans cells several times. Cache small file pages rather
-    // than re-reading a header and payload through the stream on every hit.
     private const int PAGE_BYTES = 32 * 1024;
 
     private const int PAGE_LIMIT = 64;
@@ -45,8 +43,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private int $readerBytes = 0;
 
-    // Exact serialized-byte interning. Shared offsets always point to a real
-    // immutable record on disk, so dropping these indexes cannot lose a cell.
     private const int CANDIDATE_LIMIT = 4 * 1024 * 1024;
 
     private const int SHARED_LIMIT = 4 * 1024 * 1024;
@@ -74,8 +70,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private bool $interningDisabled = false;
 
-    // Only detached Cells whose state (including IgnoredErrors) is checked
-    // and round-trips exactly can use the fast clone path. Never share a live Cell.
     private const int TEMPLATE_LIMIT = 2 * 1024 * 1024;
 
     /** @var array<int, Cell> */
@@ -95,7 +89,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private readonly ?CompactCellOffsetIndex $compactIndex;
 
-    // Bound the buffer including an allowance for PHP array/key overhead.
     private const int ENTRY_OVERHEAD = 128;
 
     private const int MEMORY_RESERVE = 96 * 1024 * 1024;
@@ -107,8 +100,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private bool $diskOnly = false;
 
-    // The XLSX writer makes repeated full-sheet scans; promotion during those scans
-    // replaces the whole bounded cache without improving locality.
     private bool $sequentialSave = false;
 
     private ?string $lastDiskKey = null;
@@ -131,16 +122,13 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         private readonly string $path,
         private readonly int $bufferLimit = 32 * 1024 * 1024,
         bool $compactOffsets = false,
-    )
-    {
+    ) {
         $this->memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
         $this->compactIndex = $compactOffsets && PHP_INT_SIZE === 8 ? new CompactCellOffsetIndex : null;
         $this->handle = fopen($path, 'x+b');
         if ($this->handle === false) {
             throw new RuntimeException('Could not create private Monthly cell cache file.');
         }
-        // One append stream and one read stream eliminate back-and-forth seeks
-        // while retaining the same offset index and serialized cell format.
         $this->reader = fopen($path, 'rb');
         if ($this->reader === false) {
             fclose($this->handle);
@@ -156,7 +144,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
             $this->memoryReads++;
 
             $serialized = $this->buffer[$key];
-            // Move to the end: the most recently accessed cell stays in memory.
             if (! $this->sequentialSave) {
                 unset($this->buffer[$key]);
                 $this->buffer[$key] = $serialized;
@@ -170,7 +157,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         }
 
         if (isset($this->sharedRecords[$offset])) {
-            // Return an independent cell, never the shared template itself.
             $serialized = $this->sharedRecords[$offset];
             $this->sharedReads++;
             $this->lastDiskKey = $key;
@@ -199,7 +185,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         $this->lastDiskKey = $key;
         $this->lastDiskSerialized = $serialized;
         $this->releaseIfLowMemory();
-        // The disk offset is still valid; this read-through entry is clean.
         if (! $this->sequentialSave) {
             $this->remember($key, $serialized);
         }
@@ -227,9 +212,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
             return $value;
         }
 
-        // Cell 5.12 always owns IgnoredErrors. Its __clone deep-clones that
-        // object and all other non-parent objects. Permit only that one known
-        // nested object, with scalar/reference-free state and no live parent.
         if (! $this->safeCellState($value)) {
             $this->templateRejected[$offset] = true;
 
@@ -244,8 +226,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
                 return $this->decode($serialized);
             }
-            // Do not expose the template itself; the caller may attach or
-            // modify the returned Cell immediately.
             $this->cellTemplates[$offset] = $template;
             $this->templateBytes += $cost;
         } catch (Throwable) {
@@ -327,16 +307,12 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
             return true;
         }
-        // Invalidate the last-read snapshot before changing the corresponding cell.
         $this->forgetLastDiskRead($key);
         if ($this->reuseDiskRecord($key, $serialized)) {
             $this->removeBuffered($key);
 
             return true;
         }
-
-        // Only the newest representation is valid. If it fits in RAM, defer disk IO
-        // until it is evicted. A missing offset denotes a dirty buffered entry.
         if ($this->remember($key, $serialized)) {
             $this->forgetOffset($key);
         } else {
@@ -355,7 +331,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         }
 
         if ($this->sequentialSave) {
-            // Keep the resident hot entries, but do not evict them to admit a scan miss.
             $oldCost = isset($this->buffer[$key]) ? $this->entryCost($key, $this->buffer[$key]) : 0;
             if ($oldCost === 0 || $this->bufferBytes - $oldCost + $cost > $this->bufferLimit) {
                 return false;
@@ -363,7 +338,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         }
         $this->removeBuffered($key);
         if ($this->bufferBytes + $cost > $this->bufferLimit) {
-            // Evict a batch to avoid a full key scan for every individual cell.
             $target = min($this->bufferLimit - $cost, (int) ($this->bufferLimit * 0.90));
             foreach (array_keys($this->buffer) as $oldest) {
                 if ($this->bufferBytes <= $target) {
@@ -380,7 +354,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private function evict(string $key): void
     {
-        // Clean entries already have a valid disk copy. Dirty ones must be stored first.
         if ($this->offset($key) === null) {
             $this->append($key, $this->buffer[$key]);
         }
@@ -407,7 +380,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
             || $this->memoryLimit - memory_get_usage(true) >= self::MEMORY_RESERVE) {
             return;
         }
-        // One-way fallback for this workbook. No cell is removed before its disk write succeeds.
         $this->diskOnly = true;
         $this->pages = [];
         $this->clearInterning();
@@ -478,8 +450,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
             return false;
         }
-        // PHP string keys compare the entire binary serialization, not just a
-        // digest. Different style, value, type or any other byte cannot alias.
         $offset = $this->sharedLookup[$serialized] ?? null;
         if ($offset === null && isset($this->candidates[$serialized])) {
             $offset = $this->candidates[$serialized];
@@ -538,8 +508,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         if ($this->reuseDiskRecord($key, $serialized)) {
             return;
         }
-
-        // No other method seeks or reads on the append handle.
         $offset = $this->fileBytes;
         $record = pack('N', strlen($serialized)).$serialized;
         $this->write($record);
@@ -649,8 +617,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
 
     private function seekReader(int $offset): void
     {
-        // Flush before a read miss so the independent reader sees all appended
-        // records. Page hits need no flush because existing bytes never change.
         if ($this->pendingWrites) {
             if (! fflush($this->handle)) {
                 throw new RuntimeException('Could not flush private Monthly cell cache.');
@@ -668,8 +634,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         if (++$this->pageSampleRecords < self::PAGE_SAMPLE_RECORDS) {
             return;
         }
-        // Avoid read amplification if this particular workbook is not scanned
-        // with useful locality. Continue with direct record reads in that case.
         if (($this->pageLoads - $this->pageSampleLoads) * 3 > $this->pageSampleRecords) {
             $this->pagingDisabled = true;
             $this->pages = [];
@@ -683,8 +647,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
         if ($offset < 0 || $length < 1 || $offset > $this->fileBytes - $length) {
             throw new RuntimeException('Invalid private Monthly cell cache record range.');
         }
-        // Most serialized cells fit within one page. The loop also handles
-        // headers/payloads crossing a boundary and large individual cells.
         $result = '';
         while ($length > 0) {
             $pageIndex = intdiv($offset, self::PAGE_BYTES);
@@ -693,8 +655,6 @@ final class MonthlySpreadsheetCellCache implements CacheInterface
             $take = min($length, self::PAGE_BYTES - $local);
             $page = $this->pages[$pageIndex] ?? null;
             if ($page === null || strlen($page) < $local + $take) {
-                // An earlier partial tail page may have grown since it was read.
-                // Full pages never change, even while the writer appends.
                 $this->seekReader($pageStart);
                 $page = $this->read(min(self::PAGE_BYTES, $this->fileBytes - $pageStart));
                 if (! isset($this->pages[$pageIndex]) && count($this->pages) >= self::PAGE_LIMIT) {

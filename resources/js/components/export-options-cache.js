@@ -1,4 +1,3 @@
-// Period completeness controls export, not the availability of filter options.
 export function exportPeriodReady(context) {
     const period = context.period || 'weekly';
     if (period === 'monthly_summary') {
@@ -15,7 +14,6 @@ export function exportPeriodReady(context) {
         && context.start <= context.end;
 }
 
-// Page-local, bounded cache. Never persists business filter options across users/pages.
 export function exportOptionsUrl(base, kind, context, after = null) {
     const result = new URL(base);
     const period = context.period || 'weekly';
@@ -26,11 +24,12 @@ export function exportOptionsUrl(base, kind, context, after = null) {
 
     result.searchParams.set('kind', kind);
     if (monthly) result.searchParams.set('report_period', period);
+    if (summary) result.searchParams.set('summary_grouping', context.summaryGrouping || 'family');
     if (kind !== 'carmakers') {
         append('customer_ids', context.customers);
         if (kind !== 'models') append('model_ids', context.models);
         if (summary) {
-            if (kind === 'families' && exportPeriodReady(context)) {
+            if (['families', 'cvs'].includes(kind) && exportPeriodReady(context)) {
                 result.searchParams.set('start_period', context.summaryStart);
                 result.searchParams.set('end_period', context.summaryEnd);
             }
@@ -75,8 +74,6 @@ export function createExportOptionsCache(fetchJson, { ttl = 120000, limit = 64, 
         let task = pending.get(key);
         if (!task) {
             const startedGeneration = generation;
-            // The shared request belongs to the cache, not to one tab's AbortController.
-            // Consumers can stop waiting independently. A failed response is never cached.
             task = Promise.resolve().then(() => fetchJson(url, { signal: AbortSignal.timeout(30000) }))
                 .then(data => {
                     if (!Array.isArray(data?.data)) throw new Error('Daftar filter tidak valid.');
@@ -101,7 +98,6 @@ export function createExportOptionsCache(fetchJson, { ttl = 120000, limit = 64, 
     };
 }
 
-// A submitted request with uncertain outcome must be restored, not erased.
 export function canResetExportState({ busy, pending, batch, requestKey, downloadMonitor }) {
     return !busy && !pending && !batch && !requestKey && !downloadMonitor;
 }

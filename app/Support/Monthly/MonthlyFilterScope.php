@@ -5,7 +5,6 @@ namespace App\Support\Monthly;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
-/** Read-only lookup scope; never use for workbook generation. */
 final class MonthlyFilterScope
 {
     public static function query(array $filters): Builder
@@ -14,7 +13,6 @@ final class MonthlyFilterScope
         $productOption = in_array($filters['kind'] ?? '', ['families', 'cvs'], true);
 
         if ($productOption) {
-            // Keep one row per eligible product, not product x period.
             $query = self::worksheets($filters)
                 ->join('dbo.SnapshotProducts as p', 'p.SnapshotWorksheetId', '=', 'worksheet.Id');
             self::family($query, $filters);
@@ -29,8 +27,6 @@ final class MonthlyFilterScope
             return $query->whereExists($periods);
         }
 
-        // CarMaker, CarLane, year/month/period: qualifying products are an
-        // existence condition, not rows to multiply and DISTINCT afterwards.
         $query = self::periods($filters, $summary);
         $products = DB::table('dbo.SnapshotProducts as p')->selectRaw('1')
             ->whereColumn('p.SnapshotWorksheetId', 'worksheet.Id');
@@ -69,8 +65,6 @@ final class MonthlyFilterScope
             ->whereNotNull('period.TimeChartYear')
             ->whereNotNull('period.TimeChartMonth');
 
-        // Reuse the rules used by the original report data provider; no
-        // fallback to calendar month or inclusion of ambiguous anchors.
         if ($summary) {
             MonthlyReportDataProvider::applySummaryCycle($query);
             if (isset($filters['start_period'], $filters['end_period'])) {

@@ -9,9 +9,13 @@ use LogicException;
 trait HasBusinessColumns
 {
     public $timestamps = false;
+
     public $incrementing = true;
+
     protected $primaryKey = 'Id';
+
     protected $keyType = 'int';
+
     protected static function bootHasBusinessColumns(): void
     {
         static::saving(function (Model $model): void {

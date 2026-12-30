@@ -45,9 +45,10 @@ final class ExportWorkflow
 
                 return $existing->FilterParameters['BatchId'];
             }
+            $naming = ExportFiles::namingMetadata($filter->values['customer_ids']);
             $requests = $this->manifest->create($actor, $filter);
             $batch = $requests[0]->SourceReferences['BatchId'];
-            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch, $filter): void {
+            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch, $filter, $naming): void {
                 foreach ($requests as $request) {
                     if (in_array($type, FirstOccurrence::TYPES, true)) {
                         $history ??= FirstOccurrence::history($filter->values['end_date']);
@@ -55,7 +56,8 @@ final class ExportWorkflow
                     }
                     $request->forceFill(['FilterParameters' => [...$request->FilterParameters,
                         'SubmissionKey' => $key, 'SubmissionDigest' => $digest, 'ReportType' => $type],
-                        'ExpiredAt' => now('UTC')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES),
+                        'SourceReferences' => [...$request->SourceReferences, 'ExportNaming' => $naming],
+                        'ExpiredAt' => now('Asia/Jakarta')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES),
                     ])->saveOrFail();
                 }
                 GenerateExportBatch::enqueue($batch, (int) $actor->Id);
@@ -88,13 +90,15 @@ final class ExportWorkflow
 
                 return $existing->FilterParameters['BatchId'];
             }
+            $naming = ExportFiles::namingMetadata($filter->values['customer_ids']);
             $requests = $this->manifest->createMonthly($actor, $filter);
             $batch = $requests[0]->SourceReferences['BatchId'];
-            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch): void {
+            $this->audit->runWithContext(new AuditContext($actor->User), function () use ($requests, $key, $digest, $type, $actor, $batch, $naming): void {
                 foreach ($requests as $request) {
                     $request->forceFill(['FilterParameters' => [...$request->FilterParameters,
                         'SubmissionKey' => $key, 'SubmissionDigest' => $digest, 'ReportType' => $type],
-                        'ExpiredAt' => now('UTC')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES),
+                        'SourceReferences' => [...$request->SourceReferences, 'ExportNaming' => $naming],
+                        'ExpiredAt' => now('Asia/Jakarta')->addMinutes(ExportQueue::TEMPORARY_RETENTION_MINUTES),
                     ])->saveOrFail();
                 }
                 GenerateExportBatch::enqueue($batch, (int) $actor->Id);
@@ -131,7 +135,6 @@ final class ExportWorkflow
         return $requests;
     }
 
-    /** Check pinned runs together; waiting must never create another variance job. */
     public function varianceReady(Collection $requests): bool
     {
         $snapshots = $requests->flatMap(fn ($request) => $request->SourceReferences['Snapshots'] ?? []);
@@ -180,7 +183,7 @@ final class ExportWorkflow
         $total = $requests->count();
         $active = $requests->first(fn ($r) => $r->Status === 'PROCESSING');
         $stage = $active === null ? 0 : max(0, min(3, (int) $active->ProgressStage));
-        // Four milestones per carmaker plus one batch publication milestone.
+      
         $progress = $ready ? 100 : intdiv(100 * ($completed * 4 + $stage), $total * 4 + 1);
         $phase = match (true) {
             $expired => 'expired',

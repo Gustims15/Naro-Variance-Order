@@ -59,13 +59,6 @@
     display: none;
 }
 
-.form-actions {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    margin-top: 16px;
-}
-
 .form-note {
     color: var(--text-secondary);
     font-size: 12px;
@@ -101,11 +94,36 @@
 }
 
 .modal-close {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
     background: transparent;
-    border: 0;
-    font-size: 22px;
+    color: #475569;
+    font-size: 23px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
 }
 
+.modal-close:hover:not(:disabled) {
+    background: #fee2e2;
+    color: #dc2626;
+}
+
+.modal-close:focus-visible {
+    outline: 2px solid #dc2626;
+    outline-offset: 2px;
+}
+
+.modal-close:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 .modal-body {
     display: grid;
     gap: 14px;

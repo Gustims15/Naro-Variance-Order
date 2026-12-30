@@ -36,7 +36,7 @@ final class CleanupExports implements ShouldQueue
     public function handle(AuditService $audit): void
     {
         try {
-            $due = ExportRequest::query()->where('ExpiredAt', '<=', now('UTC'))->where('Status', '<>', 'EXPIRED')
+            $due = ExportRequest::query()->where('ExpiredAt', '<=', now('Asia/Jakarta'))->where('Status', '<>', 'EXPIRED')
                 ->orderBy('Id')->limit(100)->get(['UserId', 'FilterParameters']);
             $seen = [];
             foreach ($due as $request) {
@@ -94,6 +94,7 @@ final class CleanupExports implements ShouldQueue
             $name = $file->getFilename();
             if ($file->isDir() && preg_match('/\A\.(?:weekly|monthly)-cells-[a-f0-9]{32}\z/D', $name)) {
                 $this->removeStaleCellCache($file->getPathname(), $deadline);
+
                 continue;
             }
             if (! $file->isFile()) {
@@ -112,7 +113,6 @@ final class CleanupExports implements ShouldQueue
 
     private function removeStaleCellCache(string $directory, int $deadline): void
     {
-        // Only private, generated cache directories. Never recurse or follow links.
         $paths = [];
         foreach (new DirectoryIterator($directory) as $entry) {
             if ($entry->isDot()) {
@@ -138,7 +138,7 @@ final class CleanupExports implements ShouldQueue
         if ($candidates === []) {
             return;
         }
-        $live = ExportRequest::query()->where('ExpiredAt', '>', now('UTC'))->where('Status', '<>', 'EXPIRED')
+        $live = ExportRequest::query()->where('ExpiredAt', '>', now('Asia/Jakarta'))->where('Status', '<>', 'EXPIRED')
             ->where(fn ($q) => $q->whereIn('FilePath', $candidates)->orWhereIn('SourceReferences->BatchArtifact->FilePath', $candidates))
             ->select('FilePath')->selectRaw("JSON_VALUE(SourceReferences, '$.BatchArtifact.FilePath') AS BatchFilePath")->get();
         $protected = [];

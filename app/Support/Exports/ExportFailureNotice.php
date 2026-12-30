@@ -8,6 +8,7 @@ use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Validation\ValidationException;
 use PDOException;
+use PhpOffice\PhpSpreadsheet\Writer\Exception;
 use RuntimeException;
 use Throwable;
 
@@ -38,6 +39,7 @@ final class ExportFailureNotice
         $message = $exception->getMessage();
         if (str_starts_with($message, self::PREFIX)) {
             $code = substr($message, strlen(self::PREFIX));
+
             return isset(self::MESSAGES[$code]) ? $code : 'unknown';
         }
 
@@ -58,12 +60,11 @@ final class ExportFailureNotice
             },
             $stage === 'save_zip',
             preg_match('/^(?:Could not (?:create (?:private |temporary |export )|(?:write|read|rewind) export spool|(?:publish|finalize) .*workbook|finalize workbook)|(?:Monthly (?:Report|Summary) )?workbook was not written)/i', $message) === 1,
-            $exception instanceof \PhpOffice\PhpSpreadsheet\Writer\Exception => 'file',
+            $exception instanceof Exception => 'file',
             default => 'unknown',
         };
     }
 
-    // Preserve the reason across queue retries without exposing a raw exception.
     public static function forQueue(Throwable $exception, string $stage): RuntimeException
     {
         return new RuntimeException(self::PREFIX.self::code($exception, $stage));

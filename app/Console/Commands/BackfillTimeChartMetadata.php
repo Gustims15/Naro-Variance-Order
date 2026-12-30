@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Support\Audit\AuditContext;
+use App\Support\Audit\AuditService;
 use App\Support\Imports\OrderWorkbookReader;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -339,7 +341,8 @@ final class BackfillTimeChartMetadata extends Command
                     foreach (array_keys($updates) as $field) {
                         $updateQuery->whereNull($field);
                     }
-                    if ($updateQuery->update($updates) !== 1) {
+                    $attributes = app(AuditService::class)->updateAttributes(new AuditContext('Time chart metadata backfill'), $updates);
+                    if ($updateQuery->update($attributes) !== 1) {
                         $this->reportSkip($batchId, 'Periode berubah sebelum metadata diterapkan.', $sourceSheet['name'], $column);
                         $result['skipped']++;
 

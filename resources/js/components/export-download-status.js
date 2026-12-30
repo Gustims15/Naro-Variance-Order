@@ -1,5 +1,3 @@
-// Ignore status from a previous download of the same batch. The server
-// acknowledges the current attempt independently of file generation.
 export function downloadStatus(data, attempt) {
     if (data.status === 'EXPIRED') return 'expired';
     if (data.status === 'FAILED' || data.status === 'CANCELLED') return 'unavailable';

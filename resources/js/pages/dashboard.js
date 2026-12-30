@@ -2,7 +2,8 @@ import { renderOrderFamily } from '../components/dashboard-order-family';
 import { initDashboardExport } from './dashboard-export';
 import { createCarModelLoader } from '../components/car-model-loader';
 import { importAxisLabels } from '../components/dashboard-import-dates';
-import { dashboardSelectionLabel, dashboardPeriodLabel, forecastActualFields as actualFields, forecastActualColorTokens, dashboardKpiPercent, dashboardSignedQty as signed, orderVarianceFields as varianceFields, dashboardPlotFields, dashboardVarianceBarLabel, dashboardVariancePlotBounds } from '../components/dashboard-presentation';
+import { dashboardPlotLayout } from '../components/dashboard-plot-layout';
+import { dashboardIdSelected, dashboardSelectionLabel, dashboardPeriodLabel, forecastActualFields as actualFields, forecastActualColorTokens, dashboardKpiPercent, dashboardSignedQty as signed, orderVarianceFields as varianceFields, dashboardPlotFields, dashboardVarianceBarLabel, dashboardVariancePlotBounds } from '../components/dashboard-presentation';
 
 const quantity = new Intl.NumberFormat('id-ID', {
     maximumFractionDigits: 3
@@ -103,16 +104,17 @@ function drawPlot(canvas, rows, fields, bars) {
     const min = Math.floor(low / step) * step;
     const max = Math.ceil(high / step) * step;
     const left = Math.max(110, ...[min, max].map(n => ctx.measureText(compact.format(n)).width + 11));
-    const right = width - 28;
+    const labels = rows.map(importAxisLabels);
+    const axisFontSize = width / rows.length < 80 ? 10 : 11;
+    ctx.font = `${axisFontSize}px system-ui, sans-serif`;
+    const labelWidths = labels.map(label => Math.max(ctx.measureText(label.etd).width, ctx.measureText(label.sr).width));
+    const { right, slot, xs, ticks } = dashboardPlotLayout(width, rows.length, labelWidths, left);
+    ctx.font = '11px system-ui, sans-serif';
     const isVariance = fields === varianceFields;
     const {top, bottom, dateBottom} = isVariance
         ? dashboardVariancePlotBounds(values, height)
         : {top: 10, bottom: height - 50, dateBottom: height - 50};
     const y = value => bottom - (value - min) / (max - min) * (bottom - top);
-    const slot = (right - left) / rows.length;
-    // One slot for each existing weekly/monthly point. The header rows align
-    // with the same slots; the wrapper scrolls instead of dropping dates.
-    const xs = rows.map((_, i) => left + slot * (i + 0.5));
 
     ctx.fillStyle = '#61718c';
     ctx.textAlign = 'right';
@@ -133,12 +135,11 @@ function drawPlot(canvas, rows, fields, bars) {
     ctx.font = '600 11px system-ui, sans-serif';
     ctx.fillText('ETD PORT', 1, dateBottom + 9);
     ctx.fillText('SR ISSUE DATE', 1, dateBottom + 29);
-    ctx.font = '11px system-ui, sans-serif';
+    ctx.font = `${axisFontSize}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    xs.forEach((x, i) => {
-        const labels = importAxisLabels(rows[i]);
-        ctx.fillText(labels.etd, x, dateBottom + 9);
-        ctx.fillText(labels.sr, x, dateBottom + 29);
+    ticks.forEach(({ x, index, width: labelWidth }) => {
+        ctx.fillText(labels[index].etd, x, dateBottom + 9, labelWidth);
+        ctx.fillText(labels[index].sr, x, dateBottom + 29, labelWidth);
     });
 
     series.forEach((data, k) => {
@@ -150,17 +151,23 @@ function drawPlot(canvas, rows, fields, bars) {
                 const x = xs[i] + (series.length === 1 ? -0.5 : k ? 0.07 : -1.07) * size;
                 ctx.fillStyle = fields === varianceFields ? (value === 0 ? '#94a3b8' : value < 0 ? '#d44f60' : '#15966e') : colors[k];
                 ctx.beginPath();
-                ctx.roundRect(x, Math.min(y(value), y(0)), size, Math.max(1, Math.abs(y(value) - y(0))), 2);
+                ctx.roundRect(x, Math.min(y(value), y(0)), size, Math.max(1, Math.abs(y(value) - y(0))), Math.min(2, size / 2));
                 ctx.fill();
                 if (isVariance) {
                     const label = dashboardVarianceBarLabel(rows[i]);
                     if (!label) return;
-                    // Two lines on the outside of each bar, including a true zero.
-                    // The axis reserves separate space above/below and for date labels.
                     const labelY = value < 0 ? y(value) + 4 : y(value) - 25;
                     ctx.save();
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'top';
+                    ctx.font = '600 11px system-ui, sans-serif';
+                    const qtyWidth = ctx.measureText(label.qty).width;
+                    ctx.font = '10px system-ui, sans-serif';
+                    const percentWidth = ctx.measureText(label.percent).width;
+                    if (Math.max(qtyWidth, percentWidth) + 6 > slot) {
+                        ctx.restore();
+                        return;
+                    }
                     ctx.font = '600 11px system-ui, sans-serif';
                     ctx.fillStyle = '#14284a';
                     ctx.fillText(label.qty, xs[i], labelY, slot - 6);
@@ -174,7 +181,6 @@ function drawPlot(canvas, rows, fields, bars) {
         }
 
         ctx.lineWidth = 2.5;
-        // Missing observations break the line; zero remains a real observation.
         let previous = null;
         data.forEach((value, i) => {
             if (value == null || !Number.isFinite(value)) {
@@ -183,6 +189,7 @@ function drawPlot(canvas, rows, fields, bars) {
             }
             if (previous !== null) {
                 const x0 = xs[previous], x1 = xs[i];
+                ctx.lineWidth = 2.5;
                 ctx.beginPath();
                 ctx.moveTo(x0, y(data[previous]));
                 ctx.lineTo(x1, y(value));
@@ -200,8 +207,9 @@ function drawPlot(canvas, rows, fields, bars) {
                 ctx.fill();
             }
             ctx.fillStyle = '#fff';
+            ctx.lineWidth = Math.min(2.5, slot * 0.2);
             ctx.beginPath();
-            ctx.arc(xs[i], y(value), 3.5, 0, 2 * Math.PI);
+            ctx.arc(xs[i], y(value), Math.min(3.5, slot * 0.22), 0, 2 * Math.PI);
             ctx.fill();
             ctx.stroke();
             previous = i;
@@ -214,14 +222,6 @@ function mountPlot(container, rows, fields) {
     const bars = fields === actualFields || fields === varianceFields;
     const viewport = element('div', 'dashboard-trend-viewport');
     const wrapper = element('div', 'dashboard-trend-wrap');
-    const labels = rows.map(importAxisLabels);
-    const chars = Math.max(5, ...labels.flatMap(item => [item.etd.length, item.sr.length]));
-    // A slot fits all distinct dates, including multi-CarLane ETD changes.
-    const varianceLabelChars = fields === varianceFields
-        ? Math.max(0, ...rows.map(dashboardVarianceBarLabel).filter(Boolean)
-            .flatMap(label => [label.qty.length, label.percent.length]))
-        : 0;
-    wrapper.style.minWidth = (138 + rows.length * Math.max(64, chars * 7 + 14, varianceLabelChars * 7 + 12)) + 'px';
     const canvas = element('canvas', 'dashboard-trend-canvas' + (fields === varianceFields ? ' dashboard-variance-canvas' : ''));
 
     canvas.setAttribute(
@@ -257,19 +257,6 @@ function mountPlot(container, rows, fields) {
             legend.append(item);
         }
         container.append(legend);
-         const hasIndependent = rows.some(row => row.independent_observation);
-        const partial = rows.some(row => row.partial_observation);
-
-        if (hasIndependent) {
-            container.append(element('small', 'dashboard-missing',
-                'Jika ada pasangan, hanya Qty sebanding ditampilkan. Tanpa pasangan: Actual pertama dan Forecast terakhir sebelum Actual (atau terakhir tersedia). Tidak dihitung selisihnya.' +
-                (partial ? ' Sebagian Qty tidak tersedia; angka hanya mencakup produk dengan data valid.' : '')
-            ));
-        }
-
-    }
-    if (fields === varianceFields && rows[0]?.previous_qty == null) {
-        container.append(element('small', 'dashboard-missing', 'Qty minggu sebelumnya belum tersedia.'));
     }
     container.append(dateTable(rows, fields));
 
@@ -455,7 +442,7 @@ export function initDashboardPage() {
         return dateString(date);
     };
     const sunday = value => dateString(new Date(parseDate(monday(value)).getTime() + 6 * 86400000));
-    let active = {carmaker: 'all', modelType: 'all', mode: 'weekly', start: '', end: '', month: '', labels: [get('dashboardScopeCarMaker').textContent.trim(), get('dashboardScopeCarLane').textContent.trim()]};
+    let active = null;
     let options = {periods: [], months: []};
     let optionRequest = null;
     let summaryRequest = null;
@@ -469,20 +456,30 @@ export function initDashboardPage() {
     async function request(kind, scope, signal) {
         const url = new URL(page.dataset.dashboardUrl, location.href);
         url.searchParams.set('dashboard_data', kind);
-        if (scope.carmaker !== 'all') url.searchParams.set('customer_id', scope.carmaker);
-        if (scope.modelType !== 'all') url.searchParams.set('model_id', scope.modelType);
+        url.searchParams.set('customer_id', scope.carmaker);
+        url.searchParams.set('model_id', scope.modelType);
         if (kind === 'summary') {
             url.searchParams.set('mode', scope.mode);
+            if (scope.mode === 'weekly') url.searchParams.set('compact', '1');
             for (const field of scope.mode === 'weekly' ? ['start', 'end'] : ['month']) {
                 if (scope[field]) url.searchParams.set(field, scope[field]);
             }
         }
         const response = await fetch(url, {headers: {Accept: 'application/json'}, cache: 'no-store', signal});
         if (!response.ok) throw new Error('Data dashboard tidak dapat dimuat.');
-        return response.json();
+        const data = await response.json();
+        if (kind === 'summary' && !signal.aborted) {
+            page.dataset.dashboardCache = response.headers?.get('X-NORA-Dashboard-Cache') || 'UNKNOWN';
+        }
+        return data;
     }
 
     function validate() {
+        if (!dashboardIdSelected(carmaker.value) || !dashboardIdSelected(modelType.value)) {
+            apply.disabled = true;
+            periodStatus.textContent = 'Pilih CarMaker dan CarLane terlebih dahulu.';
+            return;
+        }
         if (!optionReady) {
             apply.disabled = true;
             return;
@@ -492,7 +489,7 @@ export function initDashboardPage() {
             apply.disabled = !options.months.includes(value);
             periodStatus.textContent = apply.disabled ? 'Tidak ada TIME CHART MONTH tersedia.' : 'Bulan mengikuti TIME CHART pada file order.';
         } else {
-            const valid = Boolean(start.value && end.value && start.value <= end.value);
+            const valid = Boolean(options.periods.length && start.value && end.value && start.value <= end.value);
             const length = valid ? (parseDate(sunday(end.value)) - parseDate(monday(start.value))) / 86400000 + 1 : 0;
             apply.disabled = !valid || length > 84;
             periodStatus.textContent = !valid ? 'Pilih rentang tanggal yang valid.' : length > 84 ? 'Maksimal 12 minggu.' :
@@ -528,8 +525,20 @@ export function initDashboardPage() {
         apply.disabled = true;
     }
 
-    async function loadOptions(preferred = {}) {
+    function resetPeriods() {
         cancelOptions();
+        options = {periods: [], months: []};
+        start.value = end.value = '';
+        year.replaceChildren();
+        month.replaceChildren();
+    }
+
+    async function loadOptions(preferred = {}) {
+        resetPeriods();
+        if (!dashboardIdSelected(carmaker.value) || !dashboardIdSelected(modelType.value)) {
+            validate();
+            return;
+        }
         const controller = new AbortController();
         optionRequest = controller;
         periodStatus.textContent = 'Memuat periode...';
@@ -551,9 +560,9 @@ export function initDashboardPage() {
     }
 
     async function loadModels(preferred = {}) {
-        cancelOptions();
+        resetPeriods();
         const sequence = ++modelSequence;
-        const loaded = await loader.load(carmaker.value, preferred.modelType || 'all');
+        const loaded = await loader.load(carmaker.value, preferred.modelType || '');
         if (draft && sequence === modelSequence && loaded) await loadOptions(preferred);
     }
 
@@ -594,11 +603,11 @@ export function initDashboardPage() {
                 context.removeAttribute('title');
             }
         }
-        get('dashboardProductContext').textContent = monthly ? 'Produk pada dua snapshot pembanding' : 'Produk unik pada periode SR terpilih';
+        get('dashboardProductContext').textContent = monthly ? 'Produk pada dua snapshot pembanding' : 'Produk unik pada snapshot terbaru · periode SR terpilih';
         const qtyLabel = get('kpiTotalOrderQty').closest('.dashboard-kpi-card')?.querySelector('.kpi-label');
         if (qtyLabel) qtyLabel.textContent = 'Total Order Qty';
         get('dashboardQtyContext').textContent = monthly ? 'Qty TIME CHART MONTH terpilih' : 'Qty periode SR terpilih · snapshot terbaru';
-        get('trendContext').textContent = monthly ? 'Qty snapshot lengkap terakhir per TIME CHART WEEK' : 'Qty SR per minggu · snapshot terbaru';
+        get('trendContext').textContent = monthly ? 'Qty Time Chart Week' : 'Qty SR per minggu';
         get('varianceContext').textContent = 'Total Qty minggu ini vs minggu sebelumnya';
 
     }
@@ -611,7 +620,9 @@ export function initDashboardPage() {
             const context = get(id).closest('.dashboard-kpi-card')?.querySelector('.kpi-context');
             if (!context) continue;
             if (comparison?.net_variance != null) {
-                context.textContent = 'Qty ' + format(comparison.previous_qty, quantity) + ' → ' +
+                context.textContent =
+                    (comparison.basis === 'comparable' ? 'Qty sebanding ' : 'Qty ') +
+                    format(comparison.previous_qty, quantity) + ' → ' +
                     format(comparison.current_qty, quantity);
                 if (id === 'kpiVarianceRate' && comparison.variance_rate == null) {
                     context.textContent += ' · pembagi 0';
@@ -632,6 +643,17 @@ export function initDashboardPage() {
             get('trendContext').textContent = 'Qty produk sebanding per TIME CHART WEEK';
         } else if (data.mode === 'monthly' && data.qty_basis === 'unavailable') {
             get('dashboardQtyContext').textContent = 'Qty lengkap belum terverifikasi';
+        }
+        if (data.mode === 'weekly') {
+            get('dashboardQtyContext').textContent =
+                data.qty_basis === 'historical'
+                    ? 'Qty periode SR terpilih · termasuk data historis'
+                    : data.qty_basis === 'unavailable'
+                        ? 'Qty lengkap belum terverifikasi'
+                        : 'Qty periode SR terpilih · snapshot terbaru';
+
+            get('trendContext').textContent =
+                'Qty SR per minggu · snapshot terakhir per tanggal';
         }
         const values = [data.total_products, comparableQty ? data.comparable_qty : data.total_qty, comparison?.net_variance ?? null, comparison?.variance_rate ?? null];
         kpis.forEach((id, i) => {
@@ -654,18 +676,48 @@ export function initDashboardPage() {
             }
         }
         renderOrderFamily(get(chartIds[3]), get('orderFamilyContext'), data.order_family);
-        const unit = data.mode === 'monthly' ? 'CarLane dengan pembanding' : 'snapshot dengan pembanding';
+        const weekly = data.mode === 'weekly';
+        const unit = data.mode === 'monthly'
+            ? 'CarLane dengan pembanding'
+            : 'snapshot dengan pembanding';
+
         const distribution = data.distribution || {};
-        const invalid = Number(distribution.NOT_COMPARABLE || 0) + Number(distribution.NEEDS_REVIEW || 0);
+        const needsReview = Number(distribution.NEEDS_REVIEW || 0);
+        const periodOnlyCount = Number(data.period_only_review_count || 0);
+        const periodOnly = weekly && Number.isSafeInteger(periodOnlyCount)
+            ? Math.max(0, Math.min(needsReview, periodOnlyCount))
+            : 0;
+
+        const invalid = Number(distribution.NOT_COMPARABLE || 0)
+            + needsReview - periodOnly;
         const missingPair = data.ready_count !== data.snapshot_count;
+        const missingQty = weekly && data.snapshot_count > 0
+            && (
+                data.total_qty == null
+                || Number(data.unavailable_qty_products || 0) > 0
+            );
+
+        const missingComparison = weekly && data.snapshot_count > 0
+            && comparison?.net_variance == null;
+        const warning = !data.snapshot_count
+            || invalid > 0
+            || missingPair
+            || missingQty
+            || missingComparison;
+
         status.textContent = data.snapshot_count
-            ? data.ready_count + '/' + data.snapshot_count + ' ' + unit +
-                (invalid ? ' · ' + format(invalid) + ' produk perlu validasi pembanding' + (data.mode === 'weekly' ? ' (seluruh horizon)' : '') : '')
+            ? data.ready_count + '/' + data.snapshot_count + ' ' + unit
+                + (invalid ? ' · ' + format(invalid) + ' produk perlu validasi pembanding' : '')
+                + (missingQty ? ' · Qty lengkap belum terverifikasi' : '')
+                + (missingComparison ? ' · Qty pembanding belum terverifikasi' : '')
             : 'Tidak ada snapshot aktif completed.';
-        status.dataset.state = !data.snapshot_count || invalid || missingPair ? 'warning' : 'ready';
+
+        status.dataset.state = warning ? 'warning' : 'ready';
+
     }
 
     async function loadSummary() {
+        const started = performance.now();
         summaryRequest?.abort();
         const controller = new AbortController();
         summaryRequest = controller;
@@ -677,6 +729,14 @@ export function initDashboardPage() {
             const data = await request('summary', active, controller.signal);
             if (summaryRequest !== controller) return;
             render(data);
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (summaryRequest !== controller) return;
+                    const elapsed = performance.now() - started;
+                    page.dataset.dashboardMs = elapsed.toFixed(1);
+                    console.info('[NORA] Dashboard ' + data.mode + ' · ' + page.dataset.dashboardCache + ' · ' + elapsed.toFixed(1) + ' ms');
+                }));
+            }
         } catch (error) {
             if (controller.signal.aborted || summaryRequest !== controller) return;
             clear('Data gagal dimuat.');
@@ -685,15 +745,15 @@ export function initDashboardPage() {
         }
     }
 
-    initDashboardExport(page, () => ({carmaker: {select: carmaker, value: active.carmaker},
-        modelType: {value: active.modelType}, period: {select: start, value: active.start}}));
+    initDashboardExport(page, () => ({carmaker: {value: active?.carmaker ?? ''}}));
 
     get('openFilterModal').addEventListener('click', () => {
         draft = true;
-        carmaker.value = active.carmaker;
-        form.querySelector('[name="dashboard_mode"][value="' + active.mode + '"]').checked = true;
+        const preferred = active ?? {};
+        carmaker.value = preferred.carmaker ?? '';
+        form.querySelector('[name="dashboard_mode"][value="' + (preferred.mode ?? 'weekly') + '"]').checked = true;
         changeMode();
-        loadModels(active);
+        loadModels(preferred);
     });
     carmaker.addEventListener('change', () => loadModels());
     modelType.addEventListener('change', () => loadOptions());
@@ -702,7 +762,7 @@ export function initDashboardPage() {
     year.addEventListener('change', () => fillMonthNumbers());
     month.addEventListener('change', validate);
     get('resetDashboardFilter').addEventListener('click', () => {
-        carmaker.value = 'all';
+        carmaker.value = '';
         form.querySelector('[value="weekly"]').checked = true;
         changeMode();
         loadModels();
@@ -722,6 +782,4 @@ export function initDashboardPage() {
         loader.cancel();
         cancelOptions();
     });
-    apply.disabled = true;
-    loadSummary();
 }

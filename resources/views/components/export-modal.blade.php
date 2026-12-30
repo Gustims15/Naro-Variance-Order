@@ -138,6 +138,16 @@
                         </div>
                     </fieldset>
 
+                    <fieldset class="field" id="summaryGroupingFilters" hidden disabled>
+                        <label for="exportSummaryGrouping">Pengelompokan Laporan</label>
+                        <select class="form-control" id="exportSummaryGrouping" name="summary_grouping">
+                            <option value="family" selected>Family</option>
+                            @can('export-by-cv')
+                                <option value="family_cv">Family + CV</option>
+                            @endcan
+                        </select>
+                    </fieldset>
+
                     <div class="field">
                         <label for="exportFamily">Family</label>
                         <div class="export-picker" id="exportFamilyPicker">

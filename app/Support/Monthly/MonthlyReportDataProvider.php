@@ -94,12 +94,6 @@ final class MonthlyReportDataProvider
         return $query;
     }
 
-    /**
-     * Monthly Report only: the snapshot must belong to the same TIME CHART
-     * month as its order periods. The anchor is the worksheet period whose
-     * SR Issue Date equals SnapshotDate, not the snapshot's calendar month.
-     * Group unique anchors so ambiguous dates cannot multiply detail rows.
-     */
     public static function applyReportCycle(
         Builder $query, string $snapshot = 's', bool $includeUnassigned = false,
     ): Builder {
@@ -122,8 +116,6 @@ final class MonthlyReportDataProvider
                         ->whereColumn('period.TimeChartMonth', 'report_anchor.CycleMonth');
                 });
                 if ($includeUnassigned) {
-                    // Keep unassigned records separately for validation only,
-                    // and only within a worksheet anchored to the chosen month.
                     $query->orWhere(function (Builder $query): void {
                         $query->whereNull('period.TimeChartYear')->orWhereNull('period.TimeChartMonth');
                     });
@@ -131,12 +123,6 @@ final class MonthlyReportDataProvider
             });
     }
 
-    /**
-     * Monthly Summary only: resolve the cycle from the worksheet period whose
-     * SR Issue Date matches the snapshot date. One anchor per worksheet/date;
-     * exclude ambiguous anchors rather than multiplying original quantities.
-     * Shared by filter options, manifest pinning, timeline and totals.
-     */
     public static function applySummaryCycle(Builder $query, string $worksheet = 'worksheet'): Builder
     {
         $anchors = DB::table('dbo.SnapshotPeriods')
@@ -159,8 +145,6 @@ final class MonthlyReportDataProvider
     }
 
     /**
-     * Builds the shared data contract consumed by all six Monthly Report worksheets.
-     *
      * @return array<string, mixed>
      */
     public function aggregate(User $actor, array $input): array
@@ -171,7 +155,6 @@ final class MonthlyReportDataProvider
         return $this->aggregateValidated($filter, includeExportMetadata: true);
     }
 
-    // Read-only dashboard entry point. Never accept export-specific filters or snapshot pins.
     public function aggregateDashboard(User $actor, array $carmakerIds, ?int $model, string $month): array
     {
         Gate::forUser($actor)->authorize(Permission::ViewDashboard->value);
@@ -196,8 +179,6 @@ final class MonthlyReportDataProvider
         $unassignedDetails = $unassignedPeriods = $cvValidation = [];
         $detailStrings = [];
         $productImportOrder = [];
-        // Dashboard retains historical period metadata,
-        // but fetch order detail/CV mappings for the two endpoint snapshots.
         $dashboardScope = ! $includeExportMetadata
             ? $this->dashboardDetailScope($filter->values, $firstMonth, $lastMonth, $firstDate, $lastDate)
             : null;
@@ -210,8 +191,7 @@ final class MonthlyReportDataProvider
         }
 
         foreach ($source->cursor() as $row) {
-            // Identical marked copies have the same periods as their canonical
-            // row. Exclude before any detail, product or quantity aggregation.
+
             if (isset($verifiedDuplicates[(int) $row->ProductId])) {
                 continue;
             }
@@ -332,30 +312,29 @@ final class MonthlyReportDataProvider
                 $this->dateString($row->EtdPort),
             );
             $detailIndex = count($details);
-            // Packed, positional contract; indexes must match MonthlyExcelReportGenerator.
             $details[] = [
-                $carmakerId, // 0: customer_id
-                $this->sharedDetailString($row->CarMakerName, $detailStrings), // 1: customer_name
-                $modelId, // 2: model_type_id
-                $this->sharedDetailString($row->CarModelName, $detailStrings), // 3: model_type
-                $versionId, // 4: snapshot_version_id
-                $this->sharedDetailString($snapshots[$snapshotKey]['snapshot_date'], $detailStrings), // 5: snapshot_date
-                $year, // 6: year
-                $month, // 7: month
-                $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek, // 8: week
-                $this->sharedDetailString($productNo, $detailStrings), // 9: product_no
-                $this->sharedDetailString($row->Family, $detailStrings), // 10: family
-                $cvStatus === 'STRICT' ? (int) $row->CvId : null, // 11: cv_id
-                $this->sharedDetailString($cvStatus === 'STRICT' ? $row->CvCode : null, $detailStrings), // 12: cv
-                $cvStatus, // 13: cv_status
-                $this->sharedDetailString($this->dateString($row->SrIssueDate), $detailStrings), // 14: sr_issue_date
-                $this->sharedDetailString($this->dateString($row->EtdPort), $detailStrings), // 15: etd
-                $row->OriginalQty === null ? null : (string) $row->OriginalQty, // 16: qty
-                $row->OriginalCum === null ? null : (string) $row->OriginalCum, // 17: cum
-                null, // 18: variance_qty
-                'NO_COMPARATOR', // 19: comparison_status
-                $this->sharedDetailString($row->SourceCarName, $detailStrings), // 20: source_car_name
-                ...($includeExportMetadata ? [(int) $row->ProductId] : []), // 21: physical product identity (export only)
+                $carmakerId, 
+                $this->sharedDetailString($row->CarMakerName, $detailStrings), 
+                $modelId, 
+                $this->sharedDetailString($row->CarModelName, $detailStrings), 
+                $versionId, 
+                $this->sharedDetailString($snapshots[$snapshotKey]['snapshot_date'], $detailStrings), 
+                $year, 
+                $month, 
+                $row->TimeChartWeek === null ? null : (int) $row->TimeChartWeek, 
+                $this->sharedDetailString($productNo, $detailStrings), 
+                $this->sharedDetailString($row->Family, $detailStrings),
+                $cvStatus === 'STRICT' ? (int) $row->CvId : null, 
+                $this->sharedDetailString($cvStatus === 'STRICT' ? $row->CvCode : null, $detailStrings), 
+                $cvStatus, 
+                $this->sharedDetailString($this->dateString($row->SrIssueDate), $detailStrings), 
+                $this->sharedDetailString($this->dateString($row->EtdPort), $detailStrings), 
+                $row->OriginalQty === null ? null : (string) $row->OriginalQty, 
+                $row->OriginalCum === null ? null : (string) $row->OriginalCum, 
+                null, 
+                'NO_COMPARATOR',
+                $this->sharedDetailString($row->SourceCarName, $detailStrings), 
+                ...($includeExportMetadata ? [(int) $row->ProductId] : []), 
             ];
 
             $productGroup = &$products[$snapshotKey][$monthKey][$productKey];
@@ -410,7 +389,6 @@ final class MonthlyReportDataProvider
         $variance = $this->varianceRows($coverage, $products, $detailIndexes, $details, $snapshots, $cvValidation, dashboardOnly: ! $includeExportMetadata);
         $snapshots = $this->snapshotContract($snapshots, $coverage);
         $periodComparisonStatuses = $includeExportMetadata ? [] : $this->detailStatusCounts($details);
-        // Aggregation-only structures need not survive into workbook generation.
         unset($snapshotMonths, $products, $detailIndexes, $detailStrings);
         gc_collect_cycles();
         gc_mem_caches();
@@ -458,7 +436,6 @@ final class MonthlyReportDataProvider
                 $join->on('detail.SnapshotPeriodId', '=', 'period.Id')
                     ->on('detail.SnapshotWorksheetId', '=', 'worksheet.Id');
                 if ($dashboardScope !== null) {
-                    // Keep LEFT JOIN historical metadata for coverage and Actual vs Forecast.
                     $join->whereIntegerInRaw('worksheet.Id', $dashboardScope['worksheets']);
                 }
             })->leftJoin('dbo.SnapshotProducts as product', function ($join): void {
@@ -475,7 +452,6 @@ final class MonthlyReportDataProvider
             self::applyReportCycle($query, 'snapshot', includeUnassigned: true);
             $query->whereRaw('(report_anchor.CycleYear * 100 + report_anchor.CycleMonth) BETWEEN ? AND ?', [$firstMonth, $lastMonth]);
         } else {
-            // Preserve the historic dashboard scope, which is not a report cycle.
             $query->where(function (Builder $query) use ($firstMonth, $lastMonth, $firstDate, $lastDate): void {
                 $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [$firstMonth, $lastMonth])
                     ->orWhere(function (Builder $query) use ($firstDate, $lastDate): void {
@@ -502,11 +478,6 @@ final class MonthlyReportDataProvider
         return $query;
     }
 
-    /**
-     * Read the small period catalogue for all active snapshots. Pick endpoints
-     * with the same date/version rule as coverage(); also preserve historical
-     * chart dates which had at least one order row.
-     */
     private function dashboardDetailScope(array $filters, int $firstMonth, int $lastMonth, string $firstDate, string $lastDate): array
     {
         $periods = $this->sourcePeriods($filters, $firstMonth, $lastMonth, $firstDate, $lastDate)
@@ -571,9 +542,6 @@ final class MonthlyReportDataProvider
             return [];
         }
 
-        // Materialize only explicitly linked, identity-matching candidate pairs.
-        // Keeping this independent from order detail prevents the optimizer from
-        // planning the two EXCEPTs against the whole worksheet's product join.
         $pairs = DB::table('dbo.SnapshotProducts as duplicate')
             ->join('dbo.SnapshotProducts as canonical', function ($join): void {
                 $join->on('canonical.Id', '=', 'duplicate.DuplicateOfProductId')
@@ -604,10 +572,6 @@ final class MonthlyReportDataProvider
             ->get(['duplicate.Id as DuplicateId', 'canonical.Id as CanonicalId']);
 
         $verified = [];
-        // Each branch has two fixed, bound product IDs. The existing unique
-        // (SnapshotProductId, SnapshotPeriodId) index can be used directly.
-        // Preserve the exact SQL set equality (both directions, including NULL)
-        // rather than substituting checksums or PHP string/decimal comparisons.
         $branch = <<<'SQL'
             SELECT CAST(? AS int) AS Id
             WHERE NOT EXISTS (
@@ -626,8 +590,6 @@ final class MonthlyReportDataProvider
             )
             SQL;
 
-        // Bound both statement complexity and SQL Server parameter count
-        // (20 branches, 100 parameters per batch). No detail rows leave SQL.
         foreach ($pairs->chunk(20) as $batch) {
             $bindings = [];
             foreach ($batch as $pair) {
@@ -779,8 +741,6 @@ final class MonthlyReportDataProvider
                 ];
             }
 
-            // Both dashboard and export compare the newest two distinct dates.
-            // Do not silently substitute an older complete version.
             [$baselineKey, $latestKey] = MonthlyReportComparison::latestPair(array_intersect_key($snapshots, $versionSets));
             if ($baselineKey !== null && ($snapshotStatuses[$baselineKey] !== 'VERIFIED_COMPLETE'
                 || $snapshotStatuses[$latestKey] !== 'VERIFIED_COMPLETE')) {
@@ -847,7 +807,6 @@ final class MonthlyReportDataProvider
                 : [];
             if ($pairAvailable) {
                 foreach ($periodStatuses as $productKey => $periodStatus) {
-                    // Equal incomplete subsets must not masquerade as monthly totals.
                     if ($periodStatus === 'COMPARABLE' && (
                         count($detailIndexes[$baselineKey][$monthKey][$productKey] ?? []) !== $snapshotRows[$baselineKey]['period_count']
                         || count($detailIndexes[$latestKey][$monthKey][$productKey] ?? []) !== $snapshotRows[$latestKey]['period_count']
@@ -863,8 +822,6 @@ final class MonthlyReportDataProvider
 
             $historyProductCount = count($allProductKeys);
 
-            // Dashboard population is the two endpoints, even when comparison
-            // is unavailable. Older-only products must not inflate the donut.
             if ($dashboardOnly) {
                 $allProductKeys = $endpointProductKeys;
             }
@@ -931,7 +888,6 @@ final class MonthlyReportDataProvider
             if ($pairAvailable) {
                 $this->attachDetailVariance($baselineKey, $latestKey, $monthKey, $detailIndexes, $details);
             }
-            // The workbook uses summary, details and product variance only.
             if ($dashboardOnly) {
                 if ($pairAvailable) {
                     $this->aggregateBreakdown($baselineKey, 'initial', $monthKey, $products, $snapshots, $breakdown);
@@ -980,7 +936,6 @@ final class MonthlyReportDataProvider
                 'percentage_denominator' => $initialTotal,
                 'cv_validation' => $cvValidation[$monthKey] ?? [],
                 'source_snapshots' => array_values($snapshotRows),
-                // Dashboard needs both full endpoint totals; export keeps all historical totals.
                 'snapshot_totals' => $this->snapshotTotals(
                     $dashboardOnly ? array_intersect_key($snapshotRows, array_fill_keys(
                         array_filter([$baselineKey, $latestKey], static fn ($key): bool => $key !== null), true,
@@ -1199,10 +1154,6 @@ final class MonthlyReportDataProvider
         return $rows;
     }
 
-    /**
-     * One monthly Qty total per snapshot, using the same filtered product groups
-     * and coverage validation as the report. Incomplete totals remain unknown.
-     */
     private function snapshotTotals(array $snapshotRows, string $monthKey, array $products, array $detailIndexes): array
     {
         $totals = [];
@@ -1216,11 +1167,13 @@ final class MonthlyReportDataProvider
                 $periods = $detailIndexes[$snapshotKey][$monthKey][$productKey] ?? [];
                 if ($qty === null || count($periods) !== $snapshot['period_count']) {
                     $complete = false;
+
                     continue;
                 }
                 foreach ($periods as $indexes) {
                     if (count($indexes) !== 1) {
                         $complete = false;
+
                         continue 2;
                     }
                 }

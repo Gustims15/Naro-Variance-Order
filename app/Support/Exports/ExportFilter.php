@@ -63,7 +63,6 @@ final readonly class ExportFilter
         }
         if ($values['mode'] === 'cv') {
             $values['cv_ids'] = array_map(intval(...), array_values($values['cv_ids']));
-            // Preserve selection order: it defines CV block order in the export.
         }
 
         return new self($values);

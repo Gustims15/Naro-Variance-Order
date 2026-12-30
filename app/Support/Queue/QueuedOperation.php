@@ -129,7 +129,7 @@ abstract class QueuedOperation implements ShouldQueue
                 Gate::forUser($actor)->authorize($this->permission()->value);
                 $audit->runWithContext(new AuditContext($actor->User), function () use ($audit, $operation, $actor): void {
                     $summary = $this->process($operation, $actor);
-                    $operation->forceFill(['Status' => 'COMPLETED', 'CompletedAt' => now('UTC')])->save();
+                    $operation->forceFill(['Status' => 'COMPLETED', 'CompletedAt' => now('Asia/Jakarta')])->save();
                     $this->recordOutcome($audit, $actor, ProcessingStatus::Completed, $summary);
                     $this->delete();
                 });
@@ -202,7 +202,7 @@ abstract class QueuedOperation implements ShouldQueue
 
             $actor = User::query()->lockForUpdate()->findOrFail($this->actorId);
             $audit->runWithContext(new AuditContext($actor->User), function () use ($audit, $operation, $actor): void {
-                $operation->forceFill(['Status' => 'FAILED', 'CompletedAt' => now('UTC')])->save();
+                $operation->forceFill(['Status' => 'FAILED', 'CompletedAt' => now('Asia/Jakarta')])->save();
                 $this->recordOutcome($audit, $actor, ProcessingStatus::Failed);
             });
         });

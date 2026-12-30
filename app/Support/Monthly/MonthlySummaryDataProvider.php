@@ -3,6 +3,7 @@
 namespace App\Support\Monthly;
 
 use App\Models\User;
+use App\Support\Cv\CvVersionLock;
 use App\Support\Exports\ExportRejected;
 use App\Support\Variance\VarianceLock;
 use Illuminate\Database\Query\Builder;
@@ -21,9 +22,15 @@ final class MonthlySummaryDataProvider
             throw new ExportRejected('Monthly Summary requires a pinned CarMaker and snapshots.');
         }
 
-        return DB::transaction(function () use ($values, $versions): array {
+        $withCv = MonthlyReportFilter::summaryUsesCv($values);
+
+        return DB::transaction(function () use ($values, $versions, $withCv, $input): array {
             $started = hrtime(true);
-            VarianceLock::acquire($values['customer_ids'][0]);
+            if ($withCv) {
+                CvVersionLock::acquire(DB::connection(), exclusive: false);
+                MonthlySummaryCv::verifyBindings($versions, $input['snapshot_cv_bindings'] ?? null);
+            }
+            VarianceLock::acquire($values['customer_ids'][0], exclusive: false);
             $lockMs = (hrtime(true) - $started) / 1e6;
             $timelineStarted = hrtime(true);
             [$timeline, $months, $periodIds, $worksheetIds] = $this->timeline($values, $versions);
@@ -35,12 +42,15 @@ final class MonthlySummaryDataProvider
             $sqlNs = 0;
             $totalRows = 0;
             $totals = $this->timedTotals($this->totals($values, $versions, $periodIds, $worksheetIds), $sqlNs, $totalRows);
-            $groups = MonthlySummaryRows::assemble($timeline, $totals, $months);
+            $groups = MonthlySummaryRows::assemble($timeline, $totals, $months, $withCv);
             if ($groups === []) {
                 throw new ExportRejected('Tidak ada data Monthly Summary sesuai filter.');
             }
 
             Log::info('Monthly Summary aggregate timing.', [
+                'summary_provider' => 'v6.1',
+                'query_mode' => $withCv ? 'family_cv_v6' : 'family_v5',
+                'with_cv' => $withCv,
                 'snapshot_count' => count($versions),
                 'timeline_count' => count($timeline),
                 'month_count' => count($months),
@@ -56,14 +66,12 @@ final class MonthlySummaryDataProvider
                 'peak_allocated_bytes' => memory_get_peak_usage(true),
             ]);
 
-            return ['months' => $months, 'groups' => $groups];
+            return ['months' => $months, 'groups' => $groups, ...($withCv ? ['with_cv' => true] : [])];
         }, 3);
     }
 
     private function periodQuery(array $filters, array $versions): Builder
     {
-        // The cycle is anchored to the SR Issue Date of this snapshot,
-        // not the oldest (historical) TIME CHART month in its worksheet.
         $query = DB::table('dbo.SnapshotPeriods as period')
             ->join('dbo.SnapshotWorksheets as w', 'w.Id', '=', 'period.SnapshotWorksheetId')
             ->join('dbo.SnapshotVersions as v', 'v.Id', '=', 'w.SnapshotVersionId')
@@ -76,6 +84,7 @@ final class MonthlySummaryDataProvider
             $query->whereIntegerInRaw('w.CarModelId', $filters['model_ids']);
         }
         MonthlyReportDataProvider::applySummaryCycle($query, 'w');
+
         return $query->whereRaw('(period.TimeChartYear * 100 + period.TimeChartMonth) BETWEEN ? AND ?', [
             (int) str_replace('-', '', $filters['start_period']),
             (int) str_replace('-', '', $filters['end_period']),
@@ -98,13 +107,11 @@ final class MonthlySummaryDataProvider
         ];
     }
 
-    /** Scope already resolved under the same locks; do not redo the cycle join for every detail. */
     private function restrictIds(Builder $query, string $column, array $ids): void
     {
         if (count($ids) <= 1000) {
             $query->whereIntegerInRaw($column, $ids);
         } else {
-            // One parameter for a large ID set; avoid oversized IN expressions.
             $query->whereRaw($column.' IN (SELECT CONVERT(int, [value]) FROM OPENJSON(?))', [
                 json_encode(array_values($ids), JSON_THROW_ON_ERROR),
             ]);
@@ -123,19 +130,33 @@ final class MonthlySummaryDataProvider
         $this->restrictIds($query, 'v.Id', $versions);
         $this->restrictIds($query, 'p.SnapshotWorksheetId', $worksheetIds);
         if ($filters['families'] !== []) {
-            $query->whereIn('p.Family', $filters['families']);
+            if (MonthlyReportFilter::summaryUsesCv($filters)) {
+                $query->whereRaw('p.Family IN (SELECT [value] FROM OPENJSON(?))', [json_encode($filters['families'], JSON_THROW_ON_ERROR)]);
+            } else {
+                $query->whereIn('p.Family', $filters['families']);
+            }
+        }
+        if (MonthlyReportFilter::summaryUsesCv($filters)) {
+            MonthlySummaryCv::join($query);
+            MonthlySummaryCv::filter($query, $filters['cv_ids']);
         }
         $query->groupBy('worksheet.CarModelId', 'model.CarModelName', 'p.Family', 'v.Id', 's.SnapshotDate')
             ->select(['worksheet.CarModelId as ModelId', 'model.CarModelName', 'p.Family',
                 'v.Id as VersionId', 's.SnapshotDate']);
+        if (MonthlyReportFilter::summaryUsesCv($filters)) {
+            $query->groupByRaw(MonthlySummaryCv::STATE.', '.MonthlySummaryCv::ID.', '.MonthlySummaryCv::CODE)
+                ->selectRaw(MonthlySummaryCv::STATE.' AS CvState, '.MonthlySummaryCv::ID.' AS CvId, '.MonthlySummaryCv::CODE.' AS CvCode');
+        }
 
         return $query;
     }
 
     private function totals(array $filters, array $versions, array $periodIds, array $worksheetIds): Builder
     {
-        // Expected coverage = original product rows times eligible periods.
-        // Aggregate both sides first; never materialize the missing-detail grid.
+        if (MonthlyReportFilter::summaryUsesCv($filters)) {
+            return $this->cvTotals($filters, $versions, $periodIds, $worksheetIds);
+        }
+
         $products = $this->products($filters, $versions, $worksheetIds);
         $productCounts = (clone $products)->addSelect('worksheet.Id as WorksheetId')
             ->groupBy('worksheet.Id')->selectRaw('COUNT_BIG(*) AS ProductCount');
@@ -156,9 +177,6 @@ final class MonthlySummaryDataProvider
                 'period_counts.TimeChartYear', 'period_counts.TimeChartMonth'])
             ->selectRaw('CAST(NULL AS decimal(38,3)) AS Qty, product_counts.ProductCount * period_counts.PeriodCount AS TotalDetails, CAST(0 AS bigint) AS KnownDetails');
 
-        // Only known quantities contribute to SUM and KnownDetails. The unique
-        // ProductId/PeriodId key and worksheet foreign keys prevent duplicates
-        // for a single imported row/period. Duplicate Product Nos still count.
         $actual = (clone $products)
             ->join('dbo.SnapshotOrderDetails as detail', function ($join): void {
                 $join->on('detail.SnapshotProductId', '=', 'p.Id')
@@ -175,12 +193,45 @@ final class MonthlySummaryDataProvider
         $this->restrictIds($actual, 'detail.SnapshotPeriodId', $periodIds);
         $this->restrictIds($actual, 'detail.SnapshotWorksheetId', $worksheetIds);
 
-        // UNION ALL + a final SQL GROUP BY preserves the database collation
-        // (including NULL Family) and exact decimal arithmetic.
         return DB::query()->fromSub($expected->unionAll($actual), 'summary_totals')
             ->select($groupColumns)->groupBy(...$groupColumns)
             ->selectRaw('SUM(Qty) AS Qty, SUM(TotalDetails) AS TotalDetails, SUM(KnownDetails) AS KnownDetails')
             ->orderBy('ModelId')->orderBy('Family')->orderBy('SnapshotDate');
+    }
+
+    private function cvTotals(array $filters, array $versions, array $periodIds, array $worksheetIds): Builder
+    {
+        $slots = DB::table('dbo.SnapshotPeriods as slot')
+            ->select(['slot.SnapshotWorksheetId', 'slot.TimeChartYear', 'slot.TimeChartMonth'])
+            ->groupBy('slot.SnapshotWorksheetId', 'slot.TimeChartYear', 'slot.TimeChartMonth')
+            ->selectRaw('COUNT_BIG(*) AS PeriodCount');
+        $this->restrictIds($slots, 'slot.Id', $periodIds);
+
+        $amounts = DB::table('dbo.SnapshotOrderDetails as detail')
+            ->join('dbo.SnapshotPeriods as period', function ($join): void {
+                $join->on('period.Id', '=', 'detail.SnapshotPeriodId')
+                    ->on('period.SnapshotWorksheetId', '=', 'detail.SnapshotWorksheetId');
+            })
+            ->whereNotNull('detail.OriginalQty')
+            ->select(['detail.SnapshotWorksheetId', 'detail.SnapshotProductId', 'period.TimeChartYear', 'period.TimeChartMonth'])
+            ->groupBy('detail.SnapshotWorksheetId', 'detail.SnapshotProductId', 'period.TimeChartYear', 'period.TimeChartMonth')
+            ->selectRaw('SUM(detail.OriginalQty) AS Qty, COUNT_BIG(*) AS KnownDetails');
+        $this->restrictIds($amounts, 'detail.SnapshotPeriodId', $periodIds);
+        $this->restrictIds($amounts, 'detail.SnapshotWorksheetId', $worksheetIds);
+
+        return $this->products($filters, $versions, $worksheetIds)
+            ->joinSub($slots, 'month_slots', 'month_slots.SnapshotWorksheetId', '=', 'worksheet.Id')
+            ->leftJoinSub($amounts, 'monthly_qty', function ($join): void {
+                $join->on('monthly_qty.SnapshotProductId', '=', 'p.Id')
+                    ->on('monthly_qty.SnapshotWorksheetId', '=', 'worksheet.Id')
+                    ->on('monthly_qty.TimeChartYear', '=', 'month_slots.TimeChartYear')
+                    ->on('monthly_qty.TimeChartMonth', '=', 'month_slots.TimeChartMonth');
+            })
+            ->addSelect(['month_slots.TimeChartYear', 'month_slots.TimeChartMonth'])
+            ->groupBy('month_slots.TimeChartYear', 'month_slots.TimeChartMonth')
+            ->selectRaw('SUM(monthly_qty.Qty) AS Qty, SUM(month_slots.PeriodCount) AS TotalDetails,
+                COALESCE(SUM(monthly_qty.KnownDetails), CAST(0 AS bigint)) AS KnownDetails')
+            ->orderBy('worksheet.CarModelId')->orderBy('p.Family')->orderBy('s.SnapshotDate');
     }
 
     private function timedTotals(Builder $query, int &$sqlNs, int &$totalRows): iterable

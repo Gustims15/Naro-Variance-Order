@@ -2,7 +2,6 @@
 
 namespace App\Support\Dashboard;
 
-/** Exact imported header dates; never derive ETD from SR or week number. */
 final class DashboardImportDates
 {
     public static function fromPeriods(iterable $rows): array
@@ -23,6 +22,7 @@ final class DashboardImportDates
         $etd = array_keys($etd);
         sort($sr, SORT_STRING);
         sort($etd, SORT_STRING);
+
         return ['sr_dates' => $sr, 'etd_dates' => $etd, 'etd_missing' => $missing];
     }
 
@@ -32,6 +32,7 @@ final class DashboardImportDates
         $etd = array_values(array_unique([...($left['etd_dates'] ?? []), ...($right['etd_dates'] ?? [])]));
         sort($sr, SORT_STRING);
         sort($etd, SORT_STRING);
+
         return ['sr_dates' => $sr, 'etd_dates' => $etd,
             'etd_missing' => ($left['etd_missing'] ?? false) || ($right['etd_missing'] ?? false)];
     }

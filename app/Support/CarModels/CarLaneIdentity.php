@@ -9,7 +9,6 @@ use RuntimeException;
 
 final class CarLaneIdentity
 {
-    /** Normalize only the master identity; original product CARNAME is preserved. */
     public static function normalize(mixed $value): string
     {
         try {
@@ -43,7 +42,6 @@ final class CarLaneIdentity
         })());
     }
 
-    /** Prevent publishing an old or inconsistent staged preview. */
     public static function validateStagedSheets(array $sheets): void
     {
         $seen = [];

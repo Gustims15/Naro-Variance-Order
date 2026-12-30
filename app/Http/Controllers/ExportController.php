@@ -2,16 +2,21 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\Permission;
 use App\Models\ExportRequest;
 use App\Support\Exports\ExcelReportGenerator;
 use App\Support\Exports\ExportDownload;
 use App\Support\Exports\ExportFilter;
 use App\Support\Exports\ExportScope;
 use App\Support\Exports\ExportWorkflow;
-use App\Support\Monthly\MonthlyReportDataProvider;
+use App\Support\Exports\FirstOccurrence;
+use App\Support\Monthly\MonthlyCvOptions;
+use App\Support\Monthly\MonthlyFilterScope;
+use App\Support\Monthly\MonthlyIdentityOptions;
 use App\Support\Monthly\MonthlyReportFilter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
 final class ExportController extends Controller
@@ -23,10 +28,9 @@ final class ExportController extends Controller
             $input = $request->validate([
                 'submission_key' => ['required', 'uuid'],
                 'report_type' => ['required', 'in:MONTHLY_SUMMARY'],
-                'cv_ids' => ['prohibited'],
-            ]) + $request->only(['customer_ids', 'model_ids', 'families', 'start_period', 'end_period']);
-            // Share the existing monthly queue/artifact protocol. The report type
-            // distinguishes summary requests from the detail workbook.
+                'summary_grouping' => ['sometimes', 'required', 'in:family,family_cv'],
+            ]) + $request->only(['customer_ids', 'model_ids', 'families', 'cv_ids', 'start_period', 'end_period']);
+
             $input['report_period'] = 'monthly';
             $batch = $workflow->submit($request->user(), $input);
 
@@ -54,7 +58,7 @@ final class ExportController extends Controller
         } elseif ($reportPeriod === 'weekly') {
             $input = $request->validate([
                 'submission_key' => ['required', 'uuid'],
-                'report_type' => ['required', 'in:'.ExcelReportGenerator::ORDER.','.ExcelReportGenerator::ORDER_VARIANCE.','.implode(',', \App\Support\Exports\FirstOccurrence::TYPES)],
+                'report_type' => ['required', 'in:'.ExcelReportGenerator::ORDER.','.ExcelReportGenerator::ORDER_VARIANCE.','.implode(',', FirstOccurrence::TYPES)],
             ]) + $request->only(['customer_ids', 'model_ids', 'families', 'start_date', 'end_date', 'mode', 'product_nos', 'cv_ids']);
         } else {
             throw ValidationException::withMessages([
@@ -103,6 +107,7 @@ final class ExportController extends Controller
     public function download(Request $request, string $batch, ExportDownload $download)
     {
         $input = $request->validate(['download_attempt' => ['sometimes', 'required', 'uuid']]);
+
         return $download->response($request->user(), $batch, $input['download_attempt'] ?? null);
     }
 
@@ -111,6 +116,7 @@ final class ExportController extends Controller
         $input = $request->validate([
             'kind' => ['required', 'in:carmakers,models,products,cvs,families,years,months,periods'],
             'report_period' => ['sometimes', 'in:weekly,monthly,monthly_summary'],
+            'summary_grouping' => ['sometimes', 'required', 'in:family,family_cv'],
             'customer_ids' => ['sometimes', 'array', 'max:1000'],
             'customer_ids.*' => ['integer', 'min:1', 'max:2147483647'],
             'model_ids' => ['sometimes', 'array', 'max:1000'],
@@ -126,19 +132,24 @@ final class ExportController extends Controller
             'search' => ['nullable', 'string', 'max:100'], 'after' => ['nullable', 'string', 'max:100'],
         ]);
         if (($input['report_period'] ?? 'weekly') === 'monthly_summary') {
-            if (! in_array($input['kind'], ['carmakers', 'models', 'periods', 'families'], true)) {
+            if (! in_array($input['kind'], ['carmakers', 'models', 'periods', 'families', 'cvs'], true)) {
                 throw ValidationException::withMessages(['kind' => 'Pilihan filter Monthly Summary tidak valid.']);
             }
-            // Metadata remains available before the user chooses a complete range.
-            if ($input['kind'] === 'families' && isset($input['start_period'], $input['end_period'])) {
+            if ($input['kind'] === 'cvs') {
+                if (! MonthlyReportFilter::summaryUsesCv($input)) {
+                    throw ValidationException::withMessages(['kind' => 'CV hanya tersedia pada mode Family + CV.']);
+                }
+                Gate::forUser($request->user())->authorize(Permission::ExportByCv->value);
+            }
+            if (in_array($input['kind'], ['families', 'cvs'], true) && isset($input['start_period'], $input['end_period'])) {
                 MonthlyReportFilter::fromArray($input);
             } else {
                 unset($input['start_period'], $input['end_period']);
             }
+
             return response()->json(['data' => $this->monthlyOptions($input)])->header('Cache-Control', 'no-store');
         }
-        // Prevent summary-only inputs from changing existing monthly option queries.
-        unset($input['start_period'], $input['end_period']);
+        unset($input['start_period'], $input['end_period'], $input['summary_grouping']);
         if ($input['kind'] === 'periods') {
             throw ValidationException::withMessages(['kind' => 'Rentang bulan hanya untuk Monthly Summary.']);
         }
@@ -146,8 +157,6 @@ final class ExportController extends Controller
             if ($input['kind'] === 'products') {
                 throw ValidationException::withMessages(['kind' => 'Daftar produk tidak digunakan pada filter Monthly.']);
             }
-            // Year/month are optional for lookup only; store() still requires both.
-
             return response()->json(['data' => $this->monthlyOptions($input)])->header('Cache-Control', 'no-store');
         }
         if (in_array($input['kind'], ['years', 'months'], true)) {
@@ -192,9 +201,9 @@ final class ExportController extends Controller
     {
         if (($input['report_period'] ?? '') === 'monthly'
             && in_array($input['kind'], ['carmakers', 'models'], true)) {
-            return \App\Support\Monthly\MonthlyIdentityOptions::query($input)->get()->all();
+            return MonthlyIdentityOptions::query($input)->get()->all();
         }
-        $base = \App\Support\Monthly\MonthlyFilterScope::query($input);
+        $base = MonthlyFilterScope::query($input);
 
         if ($input['kind'] === 'carmakers') {
             return $base->join('dbo.CarMakers as c', 'c.Id', '=', 'v.CarMakerId')
@@ -228,6 +237,6 @@ final class ExportController extends Controller
                 ->get(['p.Family as id', 'p.Family as label'])->all();
         }
 
-        return \App\Support\Monthly\MonthlyCvOptions::query($base)->get()->all();
+        return MonthlyCvOptions::query($base)->get()->all();
     }
 }

@@ -19,7 +19,7 @@ use Illuminate\View\View;
 
 class UserController extends Controller
 {
-    private const array PUBLIC_COLUMNS = ['Id', 'User', 'Nik', 'FullName', 'Role', 'IsActive'];
+    private const array PUBLIC_COLUMNS = ['Id', 'User', 'Nik', 'FullName', 'Role', 'IsActive', 'IsDeleted'];
 
     private const array LIST_QUERY = ['search', 'role', 'status', 'page'];
 
@@ -40,7 +40,7 @@ class UserController extends Controller
 
         $filters = $validator->validated();
         $actor = $request->user('web');
-        $query = User::query()->select(self::PUBLIC_COLUMNS);
+        $query = User::query()->where('IsDeleted', false)->select(self::PUBLIC_COLUMNS);
         if (! $actor->can(Permission::ChangeUserRoles->value)) {
             $query->where('Role', UserRole::Staff->value);
         }
@@ -112,6 +112,22 @@ class UserController extends Controller
         return back()->with('status', 'Status akun berhasil diperbarui.');
     }
 
+    public function destroy(Request $request, int $account): RedirectResponse
+    {
+        $target = $this->findPublicAccount($account);
+        Gate::authorize('update', $target);
+        Gate::authorize('deactivate', $target);
+        $listUrl = $this->listUrl($request, includePage: false);
+
+        try {
+            $this->accounts->softDelete($request->user('web'), $account);
+        } catch (ValidationException $exception) {
+            throw $exception->redirectTo($listUrl);
+        }
+
+        return redirect()->to($listUrl)->with('status', 'Pengguna berhasil dihapus.');
+    }
+
     public function resetPassword(Request $request, int $account): RedirectResponse
     {
         Gate::authorize('resetPassword', $this->findPublicAccount($account));
@@ -155,16 +171,19 @@ class UserController extends Controller
         return redirect()->route('profile.password')->with('status', 'Password berhasil diubah.');
     }
 
-    private function listUrl(Request $request): string
+    private function listUrl(Request $request, bool $includePage = true): string
     {
         $query = array_intersect_key($request->query(), array_flip(self::LIST_QUERY));
+        if (! $includePage) {
+            unset($query['page']);
+        }
 
         return route('users.index', array_filter($query, is_string(...)));
     }
 
     private function findPublicAccount(int $id): User
     {
-        return User::query()->select(self::PUBLIC_COLUMNS)->findOrFail($id);
+        return User::query()->where('IsDeleted', false)->select(self::PUBLIC_COLUMNS)->findOrFail($id);
     }
 
     /** @return list<UserRole> */

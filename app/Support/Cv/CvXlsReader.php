@@ -50,7 +50,6 @@ final class CvXlsReader extends Xls
 
     protected function readString(): string
     {
-        // A text result requires a following BIFF STRING record.
         if ($this->pos + 4 > $this->dataSize || self::getUInt2d($this->data, $this->pos) !== 0x0207) {
             return '';
         }

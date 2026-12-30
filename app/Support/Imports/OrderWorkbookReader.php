@@ -26,7 +26,6 @@ final class OrderWorkbookReader
 
     private const int MAX_WORKBOOK_AREA = 120000;
 
-    // Bound simultaneous XLSX sheets without splitting any individual sheet.
     private const int XLSX_LOAD_GROUP_AREA = 60000;
 
     private const array HEADER_LABELS = [
@@ -99,7 +98,6 @@ final class OrderWorkbookReader
                 $sheets = $issues = $dates = $models = [];
                 foreach ($groups as $group) {
                     if (count($groups) > 1) {
-                        // Fresh reader per group; retain cached formulas, styles and merges.
                         $reader = IOFactory::createReader($format);
                         $reader->setReadEmptyCells(false);
                         $reader->setIgnoreRowsWithNoCells(true);
@@ -122,7 +120,6 @@ final class OrderWorkbookReader
 
                                     continue;
                                 }
-                                // Validate the source title for the existing fingerprint format only.
                                 CarModelName::normalize($name);
                                 if (! isset($layout['car'])) {
                                     throw new RuntimeException('Header CARNAME atau CARMODEL wajib ada pada worksheet order.');

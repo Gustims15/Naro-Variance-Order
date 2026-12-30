@@ -31,6 +31,7 @@ class User extends Authenticatable
             'Role' => UserRole::class,
             'Password' => 'hashed',
             'IsActive' => 'boolean',
+            'IsDeleted' => 'boolean',
         ];
     }
 

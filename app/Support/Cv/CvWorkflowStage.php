@@ -33,7 +33,9 @@ final class CvWorkflowStage
         return $id;
     }
 
-    /** @template TResult
+    /**
+     * @template TResult
+     *
      * @param  Closure(array<string, mixed>&): TResult  $action
      * @return TResult
      */

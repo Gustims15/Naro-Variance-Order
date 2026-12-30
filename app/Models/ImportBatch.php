@@ -86,7 +86,7 @@ class ImportBatch extends Model
 
     public function scopeVisibleInHistory(Builder $query): void
     {
-        $now = now('UTC');
+        $now = now('Asia/Jakarta');
 
         $query->notDeleted()
             ->whereNotIn('Status', ['CANCELLED', 'EXPIRED'])

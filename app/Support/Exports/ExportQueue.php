@@ -16,7 +16,7 @@ final class ExportQueue
 
     public const int RETRY_AFTER = 420;
 
-    public const int MEMORY = 384;
+    public const int MEMORY = 448;
 
     public const int TEMPORARY_RETENTION_MINUTES = 60;
 

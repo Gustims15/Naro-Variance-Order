@@ -9,11 +9,15 @@ const monthDate = new Intl.DateTimeFormat('id-ID', {
 });
 const parseDate = date => new Date(date + 'T00:00:00Z');
 
+export function dashboardIdSelected(value) {
+    return typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number(value) <= 2147483647;
+}
+
 export function dashboardSelectionLabel(select) {
-    const options = select.value === 'all' ? Array.from(select.options) : Array.from(select.selectedOptions);
-    const names = options.filter(option => option.value !== 'all' && option.value !== '')
-        .map(option => (option.dataset.name ?? option.textContent).trim()).filter(Boolean);
-    return [...new Set(names)].join(', ') || '—';
+    const option = select.selectedOptions?.[0];
+    return dashboardIdSelected(select.value) && option
+        ? (option.dataset?.name ?? option.textContent).trim() || '—'
+        : '—';
 }
 
 export function dashboardPeriodLabel(scope) {
@@ -57,7 +61,6 @@ export function dashboardPlotFields(fields) {
 }
 
 
-/** Label the existing variance and rate without recalculating either value. */
 export function dashboardVarianceBarLabel(row) {
     if (row.variance == null || !Number.isFinite(Number(row.variance))) return null;
     const rate = row.rate;
@@ -67,7 +70,6 @@ export function dashboardVarianceBarLabel(row) {
     };
 }
 
-// Reserve label space outside the plotted range, separately from the date rows.
 export function dashboardVariancePlotBounds(values, height) {
     const dateBottom = height - 50;
     return {

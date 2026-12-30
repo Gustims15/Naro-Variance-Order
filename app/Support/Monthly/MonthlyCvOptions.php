@@ -5,11 +5,6 @@ namespace App\Support\Monthly;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
-/**
- * CV choices for already eligible monthly products only.
- * Mapping membership depends on CvVersionId + ProductNo, not SnapshotVersionId.
- * Do not enumerate mappings for every active snapshot before applying scope.
- */
 final class MonthlyCvOptions
 {
     public static function query(Builder $eligibleRows): Builder

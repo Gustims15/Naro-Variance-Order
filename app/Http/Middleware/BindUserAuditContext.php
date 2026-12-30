@@ -35,6 +35,7 @@ class BindUserAuditContext
         'users.update' => 'Ubah pengguna',
         'users.status' => 'Ubah status pengguna',
         'users.password' => 'Atur ulang kata sandi pengguna',
+        'users.destroy' => 'Hapus pengguna',
         'profile.password.update' => 'Ubah kata sandi profil',
         'exports.store' => 'Buat export laporan',
         'exports.download' => 'Download export laporan',
@@ -43,8 +44,6 @@ class BindUserAuditContext
     public function __construct(private readonly AuditService $audit) {}
 
     /**
-     * Handle an incoming request.
-     *
      * @param  Closure(Request): (Response)  $next
      */
     public function handle(Request $request, Closure $next): Response

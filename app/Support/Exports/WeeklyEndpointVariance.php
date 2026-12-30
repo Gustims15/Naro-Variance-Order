@@ -4,16 +4,13 @@ namespace App\Support\Exports;
 
 use App\Support\Monthly\MonthlyDecimal;
 
-/** Compare each Actual period when it first became Actual; Forecast uses the latest pair. */
 final class WeeklyEndpointVariance
 {
     public static function endpoints(array $snapshots): array
     {
         $snapshots = array_values($snapshots);
-        usort($snapshots, static fn (array $a, array $b): int =>
-            [$a['SnapshotDate'], (int) $a['SnapshotVersionId']] <=> [$b['SnapshotDate'], (int) $b['SnapshotVersionId']]);
+        usort($snapshots, static fn (array $a, array $b): int => [$a['SnapshotDate'], (int) $a['SnapshotVersionId']] <=> [$b['SnapshotDate'], (int) $b['SnapshotVersionId']]);
 
-        // Choose the latest pinned version for each distinct weekly snapshot date.
         $byDate = [];
         foreach ($snapshots as $snapshot) {
             $byDate[$snapshot['SnapshotDate']] = $snapshot;
@@ -40,17 +37,12 @@ final class WeeklyEndpointVariance
     private static function comparisonPair(string $sr, array $endpoints): array
     {
         $previous = null;
-        // The first pinned snapshot whose Actual Until reaches this SR date
-        // is the Actual event. Never use a subsequent revision to overwrite it.
         foreach ($endpoints['timeline'] ?? [] as $version => $actualUntil) {
             if ($actualUntil !== null && $sr <= $actualUntil) {
                 return [$previous, (int) $version];
             }
             $previous = (int) $version;
         }
-
-        // No Actual event: compare the latest two weekly snapshots. Also
-        // supports legacy callers that supply an explicit two-version pair.
         return [$endpoints['first'], $endpoints['last']];
     }
 
@@ -74,9 +66,6 @@ final class WeeklyEndpointVariance
         } elseif ($version !== $endpoints['first'] && $version !== $endpoints['last']) {
             return;
         }
-
-        // Keep ambiguity checks for all rows in each eligible version, but
-        // store Qty only for the two relevant versions of each period.
         $state['ids'][$version][(int) $row['ProductId']] = true;
         $state['identities'][$version][json_encode([$row['Family'], $row['CvCode']], JSON_THROW_ON_ERROR)] = true;
         $state['period_pairs'][$sr] ??= self::comparisonPair($sr, $endpoints);
@@ -87,7 +76,6 @@ final class WeeklyEndpointVariance
         }
         $periods = &$state['values'][$version];
         $periods ??= [];
-        // Multiple physical records in one SR/ETD are ambiguous, even if equal.
         $periods[$key] = array_key_exists($key, $periods) ? null : $row['OriginalQty'];
         unset($periods);
     }

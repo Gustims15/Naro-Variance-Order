@@ -19,7 +19,7 @@ final class ExportDownload
     {
         $handle = null;
         try {
-            [$firstId, $path, $size] = DB::transaction(function () use ($actor, $batch, $attempt, &$handle): array {
+            [$firstId, $path, $size, $downloadName] = DB::transaction(function () use ($actor, $batch, $attempt, &$handle): array {
                 $actor = User::query()->lockForUpdate()->findOrFail($actor->Id);
                 $rows = $this->workflow->authorizedBatch($actor, $batch);
                 $first = ExportRequest::query()->lockForUpdate()->findOrFail($rows->first()->Id);
@@ -36,11 +36,11 @@ final class ExportDownload
                 $size = fstat($handle)['size'];
                 $this->audit->runWithContext(new AuditContext($actor->User), function () use ($actor, $batch, $first, $attempt): void {
                     $first->forceFill(['SourceReferences' => [...$first->SourceReferences,
-                        'DownloadClaimedAt' => now('UTC')->toIso8601String(), 'DownloadAttempt' => $attempt, 'DownloadState' => 'CLAIMED']])->saveOrFail();
+                        'DownloadClaimedAt' => now('Asia/Jakarta')->toIso8601String(), 'DownloadAttempt' => $attempt, 'DownloadState' => 'CLAIMED']])->saveOrFail();
                     $this->audit->record(ActivityEvent::ExportDownloadClaimed, $actor, $first->Id, after: ['BatchId' => $batch]);
                 });
 
-                return [$first->Id, $path, $size];
+                return [$first->Id, $path, $size, ExportFiles::downloadName($rows, $path)];
             });
         } catch (Throwable $exception) {
             if (is_resource($handle)) {
@@ -67,7 +67,7 @@ final class ExportDownload
                         $this->audit->runWithContext(new AuditContext($actor->User), function () use ($first, $actor, $batch, $sent): void {
                             $first->forceFill(['SourceReferences' => [...$first->SourceReferences,
                                 'DownloadState' => $sent ? 'SENT' : 'INTERRUPTED',
-                                'DownloadFinishedAt' => now('UTC')->toIso8601String()]])->saveOrFail();
+                                'DownloadFinishedAt' => now('Asia/Jakarta')->toIso8601String()]])->saveOrFail();
                             $this->audit->record($sent ? ActivityEvent::ExportDownloaded : ActivityEvent::ExportDownloadFailed,
                                 $actor, $first->Id, after: ['BatchId' => $batch]);
                         });
@@ -78,7 +78,7 @@ final class ExportDownload
                     ignore_user_abort($previousAbortMode);
                 }
             }
-        }, basename($path), ['Content-Type' => str_ends_with($path, '.zip') ? 'application/zip'
+        }, $downloadName, ['Content-Type' => str_ends_with($path, '.zip') ? 'application/zip'
             : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Content-Length' => (string) $size, 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }

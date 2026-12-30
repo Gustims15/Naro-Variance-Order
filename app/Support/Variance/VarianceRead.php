@@ -45,7 +45,7 @@ final class VarianceRead
         Gate::forUser($actor)->authorize(Permission::ViewDashboard->value);
 
         return DB::transaction(function () use ($actor, $carmakerId, $versionId): array {
-            VarianceLock::acquire($carmakerId);
+            VarianceLock::acquire($carmakerId, exclusive: false);
 
             return $this->aggregateLocked($actor, $carmakerId, $versionId);
         }, 3);

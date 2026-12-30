@@ -55,18 +55,6 @@
     container: user-directory / inline-size;
 }
 
-.user-directory-filters {
-    display: grid;
-    grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(120px, 1fr)) auto;
-    align-items: end;
-    gap: 12px;
-    padding: 14px;
-    border: 1px solid var(--layout-border);
-    border-radius: var(--radius);
-    background: #f8fafc;
-}
-
-.user-filter-actions,
 .user-account-badges {
     display: flex;
     align-items: center;
@@ -252,21 +240,7 @@
     display: grid;
 }
 
-@container user-directory (max-width: 650px) {
-    .user-directory-filters {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .user-directory-filters > :first-child {
-        grid-column: 1 / -1;
-    }
-}
-
 @container user-directory (max-width: 440px) {
-    .user-directory-filters {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
     .user-directory-table .data-table {
         min-width: 520px;
     }

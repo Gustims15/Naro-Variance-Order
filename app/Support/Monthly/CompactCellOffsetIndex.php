@@ -4,10 +4,6 @@ namespace App\Support\Monthly;
 
 use InvalidArgumentException;
 
-/**
- * Same cache key -> file offset mapping, with compact storage for dense
- * PhpSpreadsheet 5.12 worksheet coordinates. Unrecognized keys stay exact.
- */
 final class CompactCellOffsetIndex
 {
     private const int SIDE = 16;
@@ -38,8 +34,6 @@ final class CompactCellOffsetIndex
         $this->lastKey = $key;
         $this->lastAddress = null;
 
-        // The non-memory cache prefix is uniqid('phpspreadsheet.', true).'.'.
-        // Do not normalize arbitrary PSR cache keys or invalid coordinates.
         if (! preg_match('/\A(phpspreadsheet\.[0-9a-f]{13}[0-9]?\.[0-9]{8}\.)([A-Z]{1,3})([1-9][0-9]{0,6})\z/D', $key, $parts)) {
             return null;
         }
@@ -51,8 +45,8 @@ final class CompactCellOffsetIndex
         if ($row > 1_048_576 || $column > 16_384) {
             return null;
         }
-        --$row;
-        --$column;
+        $row--;
+        $column--;
         $page = intdiv($row, self::SIDE) * intdiv(16_384, self::SIDE) + intdiv($column, self::SIDE);
         $slot = ($row % self::SIDE) * self::SIDE + ($column % self::SIDE);
 
@@ -96,7 +90,6 @@ final class CompactCellOffsetIndex
         }
         if (is_array($data)) {
             $data[$slot] = $offset;
-            // Sparse pages keep small arrays, avoiding large empty allocations.
             if (count($data) < self::PROMOTE_AT) {
                 return;
             }
@@ -132,7 +125,6 @@ final class CompactCellOffsetIndex
 
             return;
         }
-        // Zero means absent; file offset 0 is encoded as 1.
         self::writeSlot($data, $slot, 0);
     }
 
@@ -140,7 +132,6 @@ final class CompactCellOffsetIndex
     {
         $bytes = pack('P', $encoded);
         $start = $slot * self::SLOT_BYTES;
-        // Update in-place; substr_replace would copy the entire page per cell.
         for ($i = 0; $i < self::SLOT_BYTES; $i++) {
             $data[$start + $i] = $bytes[$i];
         }

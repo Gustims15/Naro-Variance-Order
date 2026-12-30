@@ -2,7 +2,6 @@ export function firstOccurrenceType(report) {
     return report === 'new_product' ? 'NEW_PRODUCT' : report === 'new_order' ? 'NEW_ORDER' : null;
 }
 
-// Product selection belongs exclusively to the standard Weekly Report.
 export function weeklyProductMode(report, selectedMode) {
     return report === 'weekly' ? selectedMode : null;
 }
@@ -15,7 +14,16 @@ export function weeklyScopePayload(report, selectedMode, productNos, cvIds) {
     return { mode };
 }
 
-// Weekly CV selection is mandatory; Monthly CV is optional until selected.
-export function requiresCvOptions(period, mode, selectedCount) {
-    return period === 'monthly' ? selectedCount > 0 : period === 'weekly' && mode === 'cv';
+export function optionalCvMode(period, summaryGrouping = 'family') {
+    return period === 'monthly' || (period === 'monthly_summary' && summaryGrouping === 'family_cv');
+}
+
+export function summaryCvPayload(grouping = 'family', cvIds = []) {
+    return grouping === 'family_cv'
+        ? { summary_grouping: grouping, cv_ids: cvIds }
+        : { summary_grouping: 'family' };
+}
+
+export function requiresCvOptions(period, mode, selectedCount, summaryGrouping = 'family') {
+    return optionalCvMode(period, summaryGrouping) ? selectedCount > 0 : period === 'weekly' && mode === 'cv';
 }

@@ -9,7 +9,6 @@ final class FirstOccurrence
 {
     public const TYPES = ['NEW_PRODUCT', 'NEW_ORDER'];
 
-    // Freeze the global history once for the batch, before UI filters narrow the candidates.
     public static function history(string $end): array
     {
         return DB::table('dbo.SnapshotVersions as v')
@@ -49,8 +48,10 @@ SQL;
         $orders = <<<'SQL'
         SELECT h.ProductNo, MIN(h.SnapshotDate) FirstActivity INTO #FirstActivity
         FROM #FirstHistory h
-        JOIN dbo.SnapshotOrderDetails d ON d.SnapshotProductId = h.ProductId
-        WHERE d.OriginalQty > 0 OR d.OriginalCum > 0
+        WHERE EXISTS (
+            SELECT 1 FROM dbo.SnapshotOrderDetails d
+            WHERE d.SnapshotProductId = h.ProductId AND (d.OriginalQty > 0 OR d.OriginalCum > 0)
+        )
         GROUP BY h.ProductNo;
         CREATE UNIQUE CLUSTERED INDEX IX_FirstActivity ON #FirstActivity(ProductNo);
 
@@ -77,6 +78,7 @@ SQL;
         );
 
 SQL;
+
         return str_replace($anchor, $anchor.$history.($type === 'NEW_ORDER' ? $orders : '').$events.$predicate.$keep, $sql);
     }
 }

@@ -49,7 +49,7 @@ final class UserAccounts
     public function update(User $sessionUser, int $id, array $input): void
     {
         $this->write(fn () => $this->asCurrentActor($sessionUser, function (User $actor) use ($id, $input): void {
-            $target = User::query()->findOrFail($id);
+            $target = User::query()->where('IsDeleted', false)->findOrFail($id);
             Gate::forUser($actor)->authorize('update', $target);
             $role = isset($input['role']) ? UserRole::from($input['role']) : $target->Role;
             $active = (bool) $input['is_active'];
@@ -74,7 +74,7 @@ final class UserAccounts
     public function setActive(User $sessionUser, int $id, bool $active): void
     {
         $this->write(fn () => $this->asCurrentActor($sessionUser, function (User $actor) use ($id, $active): void {
-            $target = User::query()->findOrFail($id);
+            $target = User::query()->where('IsDeleted', false)->findOrFail($id);
             Gate::forUser($actor)->authorize('update', $target);
             $this->ensureAllowedTransition($actor, $target, $target->Role, $active);
             $before = $target->getAttributes();
@@ -83,10 +83,30 @@ final class UserAccounts
         }));
     }
 
+    public function softDelete(User $sessionUser, int $id): void
+    {
+        $this->write(fn () => $this->asCurrentActor($sessionUser, function (User $actor) use ($id): void {
+            $target = User::query()->where('IsDeleted', false)->findOrFail($id);
+            Gate::forUser($actor)->authorize('update', $target);
+            Gate::forUser($actor)->authorize('deactivate', $target);
+
+            if ($actor->is($target)) {
+                throw ValidationException::withMessages(['account' => 'Anda tidak dapat menghapus akun sendiri.']);
+            }
+            $this->ensureAllowedTransition($actor, $target, $target->Role, false);
+
+            $before = $target->getAttributes();
+            if (! $target->forceFill(['IsActive' => false, 'IsDeleted' => true])->save()) {
+                throw ValidationException::withMessages(['account' => 'Penghapusan pengguna gagal disimpan.']);
+            }
+            $this->audit->record(ActivityEvent::UserDeleted, $actor, $target->Id, $before, $target->getAttributes());
+        }));
+    }
+
     public function resetPassword(User $sessionUser, int $id, #[SensitiveParameter] string $password): void
     {
         $this->write(fn () => $this->asCurrentActor($sessionUser, function (User $actor) use ($id, $password): void {
-            $target = User::query()->findOrFail($id);
+            $target = User::query()->where('IsDeleted', false)->findOrFail($id);
             Gate::forUser($actor)->authorize('resetPassword', $target);
             $this->replacePassword($target, $password);
             $this->audit->record(ActivityEvent::UserPasswordChanged, $actor, $target->Id);
@@ -118,7 +138,7 @@ final class UserAccounts
     private function asCurrentActor(User $sessionUser, callable $operation): mixed
     {
         $actor = User::query()->find($sessionUser->Id);
-        if ($actor === null || ! $actor->IsActive || ! hash_equals($actor->getAuthPassword(), $sessionUser->getAuthPassword())) {
+        if ($actor === null || ! $actor->IsActive || $actor->IsDeleted || ! hash_equals($actor->getAuthPassword(), $sessionUser->getAuthPassword())) {
             throw new AuthenticationException('Unauthenticated.', ['web'], route('login'));
         }
 
@@ -134,6 +154,7 @@ final class UserAccounts
         $user->forceFill($this->identityAttributes($input) + [
             'Role' => $role,
             'IsActive' => $active,
+            'IsDeleted' => false,
             'Password' => Hash::make($input['password']),
         ])->save();
 
@@ -171,7 +192,7 @@ final class UserAccounts
         }
 
         if ($target->IsActive && $target->Role === UserRole::SuperAdmin && (! $active || $role !== UserRole::SuperAdmin)
-            && ! User::query()->where('Role', UserRole::SuperAdmin->value)->where('IsActive', true)->where('Id', '<>', $target->Id)->exists()) {
+            && ! User::query()->where('Role', UserRole::SuperAdmin->value)->where('IsActive', true)->where('IsDeleted', false)->where('Id', '<>', $target->Id)->exists()) {
             throw ValidationException::withMessages([
                 $active ? 'role' : 'is_active' => 'Minimal satu akun Super Admin harus tetap aktif.',
             ]);

@@ -34,8 +34,8 @@ class ActivityLogController extends Controller
         }
         if (isset($filters['date'])) {
             $date = CarbonImmutable::createFromFormat('!Y-m-d', $filters['date'], self::TIMEZONE);
-            $query->where('RegisterDate', '>=', $date->utc()->format('Y-m-d\TH:i:s'))
-                ->where('RegisterDate', '<', $date->addDay()->utc()->format('Y-m-d\TH:i:s'));
+            $query->where('RegisterDate', '>=', $date->format('Y-m-d\TH:i:s'))
+                ->where('RegisterDate', '<', $date->addDay()->format('Y-m-d\TH:i:s'));
         }
 
         $activities = $query->orderByDesc('RegisterDate')->orderByDesc('Id')

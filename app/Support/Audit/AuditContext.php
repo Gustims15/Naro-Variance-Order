@@ -2,6 +2,7 @@
 
 namespace App\Support\Audit;
 
+use Carbon\CarbonImmutable;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -9,7 +10,11 @@ use InvalidArgumentException;
 
 final readonly class AuditContext
 {
+    public const string TIMEZONE = 'Asia/Jakarta';
+
     public DateTimeImmutable $timestamp;
+
+    private bool $fixedTimestamp;
 
     public function __construct(
         public string $verifiedActor,
@@ -21,10 +26,18 @@ final readonly class AuditContext
             self::validateIdentity($verifiedDevice, 253, 'device');
         }
 
-        $utc = new DateTimeZone('UTC');
+        $this->fixedTimestamp = $timestamp !== null;
+        $timezone = new DateTimeZone(self::TIMEZONE);
         $this->timestamp = $timestamp === null
-            ? new DateTimeImmutable('now', $utc)
-            : DateTimeImmutable::createFromInterface($timestamp)->setTimezone($utc);
+            ? CarbonImmutable::now($timezone)
+            : DateTimeImmutable::createFromInterface($timestamp)->setTimezone($timezone);
+    }
+
+    public function writeTimestamp(): DateTimeImmutable
+    {
+        // Long-running requests/jobs retain their actor, but use the time of each write.
+        // An explicit timestamp remains available for deterministic callers/tests.
+        return $this->fixedTimestamp ? $this->timestamp : CarbonImmutable::now(self::TIMEZONE);
     }
 
     private static function validateIdentity(string $identity, int $maxBytes, string $field): void

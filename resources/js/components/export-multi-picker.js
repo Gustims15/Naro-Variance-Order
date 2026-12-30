@@ -1,4 +1,3 @@
-/** Selection is bounded to available options and never contains duplicate IDs. */
 export function createPickerSelection() {
     let available = new Set(), selected = new Set();
     return {
@@ -13,7 +12,6 @@ export function createPickerSelection() {
         clear() { selected.clear(); },
     };
 }
-/** Empty ID selection retains the export API's existing "all carmakers" contract. */
 export function createExportMultiPicker(root, onChange, { entity = 'CarMaker', emptyMeansAll = true, valueType = 'number', onOpen = null } = {}) {
     const trigger = root.querySelector('button');
     const caption = root.querySelector('[data-picker-caption]');

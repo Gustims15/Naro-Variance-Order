@@ -71,30 +71,8 @@ export function initModals() {
         });
 
         modal.addEventListener('cancel', event => {
-            if (modal.hasAttribute('data-modal-locked')) {
-                event.preventDefault();
-            }
+            event.preventDefault();
         });
-
-        modal.addEventListener('click', event => {
-            if (
-                modal.hasAttribute('data-modal-locked') ||
-                event.target !== modal
-            ) {
-                return;
-            }
-
-            const rect = modal.getBoundingClientRect();
-
-            const outside =
-                event.clientX < rect.left ||
-                event.clientX > rect.right ||
-                event.clientY < rect.top ||
-                event.clientY > rect.bottom;
-
-            if (outside) {
-                modal.close();
-            }
-        });
+        
     });
 }

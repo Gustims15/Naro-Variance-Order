@@ -63,7 +63,8 @@ final class ExportPerformanceDiagnostics
         if (function_exists('getrusage')) {
             try {
                 $usage = @getrusage();
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
         $cpu = null;
         if (is_array($usage) && isset($usage['ru_utime.tv_sec'], $usage['ru_utime.tv_usec'],

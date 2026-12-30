@@ -125,7 +125,7 @@
                                 </svg>
                             </span>
                             <p class="import-dropzone-prompt">Klik untuk memilih atau seret file Excel ke sini.</p>
-                            <p class="form-note">Format didukung: .xlsx, .xls, dan .xlsm (maksimal {{ $maxUploadMiB }} MiB).</p>
+                            <p class="form-note">Format didukung: XLSX, XLS, dan XLSM (maksimal {{ (float) $maxUploadMiB }} MB).</p>
                             <button type="button" class="btn btn-secondary" id="importChooseButton">Pilih File</button>
                         </div>
 

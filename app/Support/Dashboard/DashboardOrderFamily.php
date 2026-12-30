@@ -6,7 +6,6 @@ use App\Support\Monthly\MonthlyDecimal;
 
 final class DashboardOrderFamily
 {
-    /** Only publish complete, nonnegative family totals reconciled to the latest trend point. */
     public static function fromRows(?array $point, array $rows): array
     {
         $result = ['date' => $point['date'] ?? null, 'sr_dates' => $point['sr_dates'] ?? [],
@@ -38,8 +37,7 @@ final class DashboardOrderFamily
         if (MonthlyDecimal::compare($total, (string) $point['qty']) !== 0) {
             return $result;
         }
-        usort($items, static fn (array $a, array $b): int =>
-            MonthlyDecimal::compare($b['qty'], $a['qty']) ?: strcmp($a['family'], $b['family']));
+        usort($items, static fn (array $a, array $b): int => MonthlyDecimal::compare($b['qty'], $a['qty']) ?: strcmp($a['family'], $b['family']));
 
         return [...$result, 'total_qty' => $total, 'items' => $items];
     }

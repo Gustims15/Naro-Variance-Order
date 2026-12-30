@@ -76,7 +76,7 @@ final class CvWorkbookReader
             return CvChangeSet::workbook([], 0, 0, [], [
                 $missing
                     ? $this->issue('missing_worksheet', 'Worksheet tidak ditemukan. Pilih worksheet yang tersedia di file Excel.', $worksheet, $headerRow, $productColumn)
-                    : $this->issue('invalid_workbook', 'File Excel tidak dapat dibaca. Buka dan simpan ulang sebagai XLSX atau XLS, lalu unggah kembali.', $worksheet, $headerRow, $productColumn),
+                    : $this->issue('invalid_workbook', 'File Excel tidak dapat dibaca. Buka dan simpan ulang sebagai XLS, XLSX, atau XLSM, lalu unggah kembali.', $worksheet, $headerRow, $productColumn),
             ], $originalFileName, $hash);
         }
 
